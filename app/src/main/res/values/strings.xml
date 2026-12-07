@@ -1,0 +1,27 @@
+<resources>
+    <string name="app_name">A.S.U</string>
+    <string name="accessibility_setup_title">Aktivasi Aksesibilitas A.S.U</string>
+    <string name="accessibility_service_description">A.S.U membaca struktur layar aktif, mendukung shortcut Volume Naik 3x berturut-turut atau Volume Naik + Turun bersamaan, serta menjalankan ketukan, guliran, dan pengisian teks otomatis hanya saat diperintahkan oleh Anda.</string>
+    <string name="notification_listener_description">Memungkinkan A.S.U membaca ringkasan notifikasi terbaru saat Anda memintanya.</string>
+    <string name="nav_agent">Agen</string>
+    <string name="nav_persona">Karakter &amp; Izin</string>
+    <string name="nav_memory">Memori &amp; Vault</string>
+    <string name="nav_activity">Aktivitas &amp; Otak</string>
+    <string name="orb_service_channel_name">A.S.U Floating Companion</string>
+    <string name="orb_service_notif_title">A.S.U siap membantu</string>
+    <string name="orb_service_notif_body">Ketuk bola mengambang untuk perintah suara atau hentikan aksi.</string>
+    <string name="live_face_launch_label">Mode Live</string>
+    <string name="live_face_launch_desc">Buka tampilan chatbot live layar penuh landscape berlatar hitam</string>
+    <string name="live_face_exit_desc">Keluar dari mode layar penuh</string>
+    <string name="live_face_toggle_hud_desc">Tampilkan atau sembunyikan kontrol HUD</string>
+    <string name="live_face_palette_visor">Visor Neon</string>
+    <string name="live_face_palette_character">Tema Karakter</string>
+    <string name="live_face_palette_desc">Ubah palet warna mata</string>
+    <string name="live_face_autogaze_desc">Aktifkan atau matikan pandangan mata otomatis</string>
+    <string name="live_face_voice_picker_desc">Pilih suara asli Gemini Live</string>
+    <string name="live_face_primary_action_desc">Mulai atau hentikan percakapan Gemini Live</string>
+    <string name="live_face_mute_desc">Bisukan mikrofon sementara</string>
+    <string name="live_face_unmute_desc">Aktifkan kembali mikrofon</string>
+    <string name="live_face_hint_active">Gemini Live aktif • Bicara langsung atau ketuk layar untuk arahkan mata</string>
+    <string name="live_face_hint_idle">Ketuk Mulai Live untuk ngobrol langsung dengan mesin Gemini di balik wajah A.S.U</string>
+</resources>

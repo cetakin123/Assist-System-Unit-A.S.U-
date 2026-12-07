@@ -1,0 +1,761 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.RemoveRedEye
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.core.GeminiLiveConnectionState
+import com.example.core.OrbMood
+import com.example.data.SettingsRepository
+import com.example.ui.AndeeViewModel
+import com.example.ui.components.GazeTarget
+import com.example.ui.components.LiveCyberEyesCanvas
+import com.example.ui.components.LiveEyePaletteMode
+import com.example.ui.components.normalizeTouchToGaze
+import kotlinx.coroutines.delay
+import kotlin.math.hypot
+
+@Composable
+fun LiveFaceScreen(
+    viewModel: AndeeViewModel,
+    onRequestMicPermission: () -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val activity = remember(context) { context.findActivity() }
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val liveState by viewModel.geminiLiveState.collectAsStateWithLifecycle()
+
+    var showHud by rememberSaveable { mutableStateOf(true) }
+    var showVoiceMenu by remember { mutableStateOf(false) }
+    var showTextComposer by rememberSaveable { mutableStateOf(false) }
+    var composerText by rememberSaveable { mutableStateOf("") }
+    var paletteMode by remember { mutableStateOf(LiveEyePaletteMode.SIGNATURE_VISOR) }
+    var autoGazeEnabled by rememberSaveable { mutableStateOf(true) }
+    var blinkTriggerNonce by remember { mutableIntStateOf(0) }
+    var manualGazeTarget by remember { mutableStateOf<GazeTarget?>(null) }
+    var lastTouchTimestampMs by remember { mutableLongStateOf(0L) }
+
+    val isSessionActive = liveState.connectionState == GeminiLiveConnectionState.CONNECTING ||
+        liveState.connectionState == GeminiLiveConnectionState.LIVE_LISTENING ||
+        liveState.connectionState == GeminiLiveConnectionState.THINKING_TOOL ||
+        liveState.connectionState == GeminiLiveConnectionState.LIVE_SPEAKING
+
+    val isLiveSpeaking = liveState.connectionState == GeminiLiveConnectionState.LIVE_SPEAKING
+    val isLiveListening = liveState.connectionState == GeminiLiveConnectionState.LIVE_LISTENING && !liveState.isMuted
+    val isLiveBusyThinking = liveState.connectionState == GeminiLiveConnectionState.CONNECTING ||
+        liveState.connectionState == GeminiLiveConnectionState.THINKING_TOOL
+
+    val effectiveMood = when {
+        settings.sleepModeEnabled -> OrbMood.SLEEPY
+        liveState.connectionState == GeminiLiveConnectionState.ERROR -> OrbMood.ERROR
+        isLiveSpeaking -> OrbMood.SPEAKING
+        isLiveBusyThinking -> OrbMood.THINKING
+        isLiveListening -> OrbMood.LISTENING
+        else -> OrbMood.IDLE
+    }
+
+    val effectiveVoiceRms = when {
+        isLiveSpeaking -> liveState.speakerRms
+        isLiveListening -> liveState.micRms
+        else -> 0f
+    }
+
+    // Lock landscape orientation, immersive fullscreen bars, keep-screen-on, and stop Live session on exit
+    DisposableEffect(activity, view) {
+        val window = activity?.window
+        val previousOrientation = activity?.requestedOrientation
+            ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+        if (activity != null) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        if (window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        }
+
+        onDispose {
+            viewModel.stopGeminiLiveSession()
+            if (activity != null) {
+                activity.requestedOrientation = previousOrientation
+            }
+            if (window != null) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val insetsController = WindowCompat.getInsetsController(window, view)
+                insetsController.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // Auto-start real Gemini Live stream when entering Live mode with mic permission already granted
+    LaunchedEffect(Unit) {
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic && !settings.sleepModeEnabled) {
+            viewModel.startGeminiLiveSession(onRequestMicPermission)
+        }
+    }
+
+    BackHandler {
+        onExit()
+    }
+
+    // Release manual gaze back to autonomous looking after 2.4s of inactivity
+    LaunchedEffect(lastTouchTimestampMs) {
+        if (lastTouchTimestampMs > 0L && manualGazeTarget != null) {
+            delay(2400L)
+            manualGazeTarget = null
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .testTag("live_face_root")
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startPos = down.position
+                    var movedFar = false
+
+                    fun updateGazeFromPosition(posX: Float, posY: Float) {
+                        manualGazeTarget = normalizeTouchToGaze(
+                            posX = posX,
+                            posY = posY,
+                            width = size.width.toFloat(),
+                            height = size.height.toFloat()
+                        )
+                        lastTouchTimestampMs = System.currentTimeMillis()
+                    }
+
+                    updateGazeFromPosition(startPos.x, startPos.y)
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                            ?: event.changes.firstOrNull()
+                            ?: break
+                        if (!change.pressed) {
+                            if (!movedFar) {
+                                blinkTriggerNonce++
+                                if (!showHud) {
+                                    showHud = true
+                                }
+                            }
+                            lastTouchTimestampMs = System.currentTimeMillis()
+                            break
+                        }
+                        val pos = change.position
+                        if (hypot(pos.x - startPos.x, pos.y - startPos.y) > 16f) {
+                            movedFar = true
+                        }
+                        updateGazeFromPosition(pos.x, pos.y)
+                    }
+                }
+            }
+    ) {
+        // 1. Fullscreen Pure-Black Animated Cyber Eyes & Fang Mouth masked over Gemini Live
+        LiveCyberEyesCanvas(
+            character = settings.character,
+            mood = effectiveMood,
+            isListening = isLiveListening,
+            isSpeaking = isLiveSpeaking,
+            voiceRms = effectiveVoiceRms,
+            manualGazeTarget = manualGazeTarget,
+            paletteMode = paletteMode,
+            autoGazeEnabled = autoGazeEnabled,
+            isDemoSpeaking = false,
+            blinkTriggerNonce = blinkTriggerNonce,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("live_cyber_eyes_canvas")
+        )
+
+        // 2. Minimal Corner Restore Button when HUD is hidden
+        if (!showHud) {
+            IconButton(
+                onClick = { showHud = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(12.dp)
+                    .size(48.dp)
+                    .testTag("btn_live_show_hud")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = stringResource(R.string.live_face_toggle_hud_desc),
+                    tint = Color.White.copy(alpha = 0.34f)
+                )
+            }
+        }
+
+        // 3. Streamlined Gemini Live HUD Overlay
+        AnimatedVisibility(
+            visible = showHud,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                // Top Row: A.S.U x Gemini Live Status + Compact Controls
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Live status badge
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xCC0B0E17),
+                        modifier = Modifier.border(
+                            width = 1.dp,
+                            color = Color.White.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(999.dp)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val dotColor = when {
+                                liveState.connectionState == GeminiLiveConnectionState.ERROR -> Color(0xFFEF4444)
+                                isLiveListening -> Color(0xFFFB7185)
+                                isLiveSpeaking -> Color(0xFFA855F7)
+                                isLiveBusyThinking -> Color(0xFFFBBF24)
+                                isSessionActive -> Color(0xFF00E5FF)
+                                else -> Color(0xFF64748B)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            val agentTitle = settings.agentCallName.ifBlank { "A.S.U" }
+                            val phaseLabel = when {
+                                settings.sleepModeEnabled -> "Tidur"
+                                liveState.connectionState == GeminiLiveConnectionState.CONNECTING -> "Menghubungkan..."
+                                liveState.connectionState == GeminiLiveConnectionState.THINKING_TOOL ->
+                                    liveState.activeToolLabel ?: "Memproses aksi"
+                                liveState.connectionState == GeminiLiveConnectionState.LIVE_SPEAKING -> "Berbicara"
+                                liveState.connectionState == GeminiLiveConnectionState.LIVE_LISTENING && liveState.isMuted ->
+                                    "Mic Bisukan"
+                                liveState.connectionState == GeminiLiveConnectionState.LIVE_LISTENING -> "Mendengarkan"
+                                liveState.connectionState == GeminiLiveConnectionState.ERROR -> "Perlu Izin / Ulang"
+                                else -> "Siap Live"
+                            }
+                            Text(
+                                text = "$agentTitle • Gemini Live • $phaseLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.92f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Top-right HUD controls
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Native Gemini Live Voice Picker
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xCC0B0E17),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(999.dp))
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { showVoiceMenu = true }
+                                    .testTag("btn_live_voice")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.RecordVoiceOver,
+                                        contentDescription = stringResource(R.string.live_face_voice_picker_desc),
+                                        tint = Color(0xFFA855F7),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = settings.geminiLiveVoiceName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.92f)
+                                    )
+                                }
+                            }
+
+                            DropdownMenu(
+                                expanded = showVoiceMenu,
+                                onDismissRequest = { showVoiceMenu = false }
+                            ) {
+                                SettingsRepository.supportedGeminiLiveVoices.forEach { (voiceId, label) ->
+                                    val selected = settings.geminiLiveVoiceName.equals(voiceId, ignoreCase = true)
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            showVoiceMenu = false
+                                            viewModel.setGeminiLiveVoice(voiceId)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Palette toggle (Signature Visor Neon vs Character Theme)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xCC0B0E17),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    paletteMode = if (paletteMode == LiveEyePaletteMode.SIGNATURE_VISOR) {
+                                        LiveEyePaletteMode.CHARACTER_THEME
+                                    } else {
+                                        LiveEyePaletteMode.SIGNATURE_VISOR
+                                    }
+                                }
+                                .testTag("btn_live_palette")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Palette,
+                                    contentDescription = stringResource(R.string.live_face_palette_desc),
+                                    tint = if (paletteMode == LiveEyePaletteMode.SIGNATURE_VISOR) {
+                                        Color(0xFF00E5FF)
+                                    } else {
+                                        settings.character.primaryColor
+                                    },
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (paletteMode == LiveEyePaletteMode.SIGNATURE_VISOR) {
+                                        stringResource(R.string.live_face_palette_visor)
+                                    } else {
+                                        stringResource(R.string.live_face_palette_character)
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.9f)
+                                )
+                            }
+                        }
+
+                        // Auto-gaze toggle
+                        IconButton(
+                            onClick = { autoGazeEnabled = !autoGazeEnabled },
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = Color(0xCC0B0E17),
+                                contentColor = if (autoGazeEnabled) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                                .testTag("btn_live_autogaze")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.RemoveRedEye,
+                                contentDescription = stringResource(R.string.live_face_autogaze_desc)
+                            )
+                        }
+
+                        // Hide HUD for pure-black display
+                        IconButton(
+                            onClick = {
+                                showHud = false
+                                showVoiceMenu = false
+                                showTextComposer = false
+                            },
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = Color(0xCC0B0E17),
+                                contentColor = Color.White.copy(alpha = 0.88f)
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
+                                .testTag("btn_live_toggle_hud")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VisibilityOff,
+                                contentDescription = stringResource(R.string.live_face_toggle_hud_desc)
+                            )
+                        }
+
+                        // Exit Fullscreen Landscape Mode
+                        IconButton(
+                            onClick = onExit,
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = Color(0xCC0B0E17),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                .testTag("btn_exit_live_face")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FullscreenExit,
+                                contentDescription = stringResource(R.string.live_face_exit_desc)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom Area: Real-time Gemini Live Transcript + Streamlined Voice/Mute/Text Dock
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val captionText = when {
+                        !liveState.errorMessage.isNullOrBlank() -> liveState.errorMessage.orEmpty()
+                        liveState.assistantTranscript.isNotBlank() && isLiveSpeaking ->
+                            liveState.assistantTranscript
+                        liveState.userTranscript.isNotBlank() && isLiveListening ->
+                            "\"${liveState.userTranscript}\""
+                        liveState.assistantTranscript.isNotBlank() -> liveState.assistantTranscript
+                        liveState.userTranscript.isNotBlank() -> "\"${liveState.userTranscript}\""
+                        isSessionActive ->
+                            liveState.statusMessage.ifBlank { stringResource(R.string.live_face_hint_active) }
+                        else -> stringResource(R.string.live_face_hint_idle)
+                    }
+                    val captionColor = when {
+                        !liveState.errorMessage.isNullOrBlank() -> Color(0xFFFB7185)
+                        isLiveListening && liveState.userTranscript.isNotBlank() -> Color(0xFF00E5FF)
+                        else -> Color.White.copy(alpha = 0.9f)
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xBA0B0E17),
+                        modifier = Modifier
+                            .widthIn(max = 680.dp)
+                            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(16.dp))
+                    ) {
+                        Text(
+                            text = captionText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = captionColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                    }
+
+                    // Optional compact landscape text input bar wired directly to live session
+                    AnimatedVisibility(visible = showTextComposer) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color(0xE60B0E17),
+                            modifier = Modifier
+                                .widthIn(max = 620.dp)
+                                .fillMaxWidth()
+                                .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = composerText,
+                                    onValueChange = { composerText = it },
+                                    placeholder = {
+                                        Text(
+                                            "Ketik ke Gemini Live (${settings.agentCallName})...",
+                                            color = Color.White.copy(alpha = 0.45f)
+                                        )
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(20.dp),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(
+                                        onSend = {
+                                            if (composerText.isNotBlank()) {
+                                                viewModel.sendGeminiLiveText(composerText)
+                                                composerText = ""
+                                                showTextComposer = false
+                                            }
+                                        }
+                                    ),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White,
+                                        focusedBorderColor = Color(0xFF00E5FF),
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("live_text_input")
+                                )
+                                FilledIconButton(
+                                    onClick = {
+                                        if (composerText.isNotBlank()) {
+                                            viewModel.sendGeminiLiveText(composerText)
+                                            composerText = ""
+                                            showTextComposer = false
+                                        }
+                                    },
+                                    enabled = composerText.isNotBlank(),
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("btn_live_send_text")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        contentDescription = "Kirim ke Gemini Live"
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showTextComposer = false },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Tutup kolom ketik",
+                                        tint = Color.White.copy(alpha = 0.75f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Streamlined 3-Control Bottom Dock: Keyboard, Primary Gemini Live Pill, Mute Mic
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        IconButton(
+                            onClick = { showTextComposer = !showTextComposer },
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = Color(0xCC0B0E17),
+                                contentColor = if (showTextComposer) Color(0xFF00E5FF) else Color.White.copy(alpha = 0.85f)
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .testTag("btn_live_keyboard")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Keyboard,
+                                contentDescription = "Ketik pesan teks ke Gemini Live"
+                            )
+                        }
+
+                        val micBrush = if (isSessionActive) {
+                            Brush.horizontalGradient(listOf(Color(0xFFFB7185), Color(0xFFE11D48)))
+                        } else {
+                            Brush.horizontalGradient(listOf(Color(0xFFA855F7), Color(0xFF00E5FF)))
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Transparent,
+                            modifier = Modifier
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(micBrush)
+                                .clickable {
+                                    when {
+                                        settings.sleepModeEnabled -> {
+                                            viewModel.setSleepModeEnabled(false)
+                                            viewModel.startGeminiLiveSession(onRequestMicPermission)
+                                        }
+                                        isSessionActive -> viewModel.stopGeminiLiveSession()
+                                        else -> viewModel.startGeminiLiveSession(onRequestMicPermission)
+                                    }
+                                }
+                                .testTag("btn_live_mic")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 24.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        liveState.connectionState == GeminiLiveConnectionState.CONNECTING -> Icons.Filled.GraphicEq
+                                        isSessionActive -> Icons.Filled.Stop
+                                        else -> Icons.Filled.Mic
+                                    },
+                                    contentDescription = stringResource(R.string.live_face_primary_action_desc),
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        settings.sleepModeEnabled -> "Bangunkan"
+                                        liveState.connectionState == GeminiLiveConnectionState.CONNECTING -> "Menghubungkan..."
+                                        isSessionActive -> "Hentikan Live"
+                                        else -> "Mulai Live"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.Black
+                                )
+                            }
+                        }
+
+                        // Mute / Unmute Microphone without disconnecting Gemini Live
+                        IconButton(
+                            onClick = { viewModel.toggleGeminiLiveMute() },
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = if (liveState.isMuted) {
+                                    Color(0xFF7F1D1D).copy(alpha = 0.85f)
+                                } else {
+                                    Color(0xCC0B0E17)
+                                },
+                                contentColor = if (liveState.isMuted) Color(0xFFFCA5A5) else Color(0xFF00E5FF)
+                            ),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .testTag("btn_live_mute")
+                        ) {
+                            Icon(
+                                imageVector = if (liveState.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                                contentDescription = if (liveState.isMuted) {
+                                    stringResource(R.string.live_face_unmute_desc)
+                                } else {
+                                    stringResource(R.string.live_face_mute_desc)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}

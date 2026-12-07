@@ -1,0 +1,725 @@
+diff --git a/app/src/main/java/com/example/core/AgentBrain.kt b/app/src/main/java/com/example/core/AgentBrain.kt
+index 99af52e..e6481ef 100644
+--- a/app/src/main/java/com/example/core/AgentBrain.kt
++++ b/app/src/main/java/com/example/core/AgentBrain.kt
+@@ -115,6 +115,8 @@ class AgentBrain {
+           3. Membuka browser untuk mencari atau membuka situs langsung di layar pengguna: panggil `browser_search` (`query`). Bedakan dengan `web_search`: gunakan `web_search` (+ `fetch_webpage`) jika pengguna bertanya informasi terkini untuk kamu jawab/rangkum di chat (`isDone = false`), dan gunakan `browser_search` jika pengguna menyuruh membuka browser di layar!
+         - Konfirmasi & Bantuan Lanjutan via Overlay Layar (`ask_user_confirmation`):
+           Jika kamu menemui layar sensitif/ambigu saat mengendalikan layar (mis. tombol bayar/beli, hapus data, login/OTP/CAPTCHA, iklan yang tidak bisa dilewati, memilih di antara beberapa akun/item mirip, atau layar tetap macet setelah beberapa upaya), panggil `ask_user_confirmation` (`title`, `message`, `confirm_label`) dengan `isDone = false` agar muncul overlay langsung di atas layar untuk meminta bantuan atau konfirmasi pengguna!
++        - Nomor Elemen (AKURASI UTAMA): setiap elemen di `KONDISI LAYAR` diawali nomor seperti `- [12] [Button] text="Kirim"`. Untuk mengetuk/menahan/mengetik/menyeret elemen yang TERLIHAT, SELALU rujuk nomornya: `tap_node` (`query="#12"`), `long_press` (`query="#12"`), `type_text` (`target="#7"`), `drag_node` (`from_query="#3"`, `to_query="#9"`). Nomor hanya berlaku untuk snapshot TERBARU — jangan memakai nomor dari langkah sebelumnya setelah layar berubah. Gunakan teks hanya untuk `scroll_and_tap` (elemen di luar layar) dan `tap_xy` hanya bila elemen tidak ada di daftar.
++        - Hemat Langkah: dalam SATU langkah kamu boleh mengirim beberapa `toolCalls` berurutan selama semuanya berada di layar yang SAMA (mis. isi beberapa kolom form dengan `type_text` lalu ketuk tombol kirim). Jangan menggabungkan aksi yang membutuhkan layar baru dalam satu langkah.
+         - Kontrol Penuh Layar & Menulis Otomatis: gunakan `read_screen` untuk melihat posisi/teks/hint node, lalu `tap_node`/`tap_xy`, `tap_first_result`, `scroll_and_tap` (otomatis scroll mencari elemen lalu klik), `wait_and_read` (tunggu loading layar), `long_press`, `drag_drop` (`start_x`,`start_y`,`end_x`,`end_y`), `drag_node` (`from_query`,`to_query`), `swipe`, `scroll`, serta `type_text` (`text`, `target`, `submit="true"` bila langsung kirim/Enter).
+         - Kontrol & Setting Sistem HP: gunakan `system_control` untuk volume (`volume_up`, `volume_down`, `volume_set`, `mute`, `unmute`), `ringer_mode` (`normal`/`vibrate`/`silent`), `flashlight_on`/`flashlight_off`, atau membuka panel `wifi`, `internet`, `volume_panel`, `bluetooth`, `sound`, `display`, `battery`, `location`, `airplane`, `nfc`, `hotspot`, `date_time`, `language`, `apps`, `storage`, `security`, `settings`. Gunakan `global_action` untuk `back`, `home`, `recents`, `notifications`, `quick_settings`, `power_dialog`, `lock_screen`, `screenshot`, `all_apps`.
+         - Notifikasi & Aksi Cepat Suara: lihat bagian NOTIFIKASI TERDETEKSI TERBARU. Jika pengguna meminta ringkasan notifikasi, panggil `summarize_notifications` (atau `read_notifications`). Jika pengguna memberi perintah suara/teks untuk membalas ("Reply"/"Balas"), mengarsipkan ("Archive"/"Arsipkan"), menandai terbaca, atau menghapus notifikasi, panggil `notification_action` (`action`, `reply_text`, `target`) lalu set `isDone = true` setelah selesai kecuali masih ada langkah lain.
+@@ -127,7 +129,7 @@ class AgentBrain {
+         - DETEKSI, PENGABAIAN & JALUR ALTERNATIF IKLAN:
+           1. Perhatikan penanda `[IKLAN]`, `[TOMBOL_LEWATI_IKLAN]`, dan blok `[DETEKSI IKLAN DI LAYAR]` pada kondisi layar.
+           2. ABAIKAN kartu, tautan, atau hasil pencarian bertanda `[IKLAN]`, `Sponsored`, `Bersponsor`, `Ad`, atau `Promoted`; pilih hasil organik di bawahnya atau lakukan `scroll("down")` untuk melewatinya.
+-          3. Jika iklan full-screen/pop-up/video pra-putar menghalangi layar: ketuk tombol `[TOMBOL_LEWATI_IKLAN]` (`Skip Ad`, `Lewati Iklan`, `Tutup`, `X`) dengan `tap_node` atau `tap_xy`. Jika masih ada hitung mundur iklan, panggil `wait_and_read` secukupnya, atau coba `global_action("back")` / jalur alternatif (mis. buka situs langsung dengan `open_url`).
++          3. Jika iklan full-screen/pop-up/video pra-putar menghalangi layar: ketuk tombol `[TOMBOL_LEWATI_IKLAN]` (`Skip Ad`, `Lewati Iklan`, `Tutup`, `X`) dengan `tap_node` memakai nomornya (`query="#n"`), atau `tap_xy` bila tidak bernomor. Jika masih ada hitung mundur iklan, panggil `wait_and_read` secukupnya, atau coba `global_action("back")` / jalur alternatif (mis. buka situs langsung dengan `open_url`).
+           4. Jika iklan tidak bisa ditutup/dilewati atau layar macet setelah mencoba alternatif, panggil `ask_user_confirmation` agar pengguna bisa membantu melewatinya atau memberi instruksi lanjutan.
+         - Mode Headset & Active Sensing (`headset_mode`): jika pengguna meminta mengaktifkan/mematikan Mode Headset atau Active Sensing Bluetooth (mis. "Aktifkan mode headset", "Matikan mode headset", "Nyalakan active sensing headset", "Cek status mode headset"), panggil tool `headset_mode` (`action`: `enable` | `disable` | `toggle` | `status`, `active_sensing`: `true` | `false`).
+         - Belajar & Referensi Notebook (`save_memory`, `search_memory`):
+diff --git a/app/src/main/java/com/example/core/AgentOrchestrator.kt b/app/src/main/java/com/example/core/AgentOrchestrator.kt
+index 96f1090..7bf7a88 100644
+--- a/app/src/main/java/com/example/core/AgentOrchestrator.kt
++++ b/app/src/main/java/com/example/core/AgentOrchestrator.kt
+@@ -1388,7 +1388,7 @@ class AgentOrchestrator(
+                 }
+ 
+                 var rawScreenSnapshot = if (permissions.isAccessibilityEnabled()) {
+-                    AndeeAccessibilityService.instance?.readScreenSnapshot()
++                    AndeeAccessibilityService.instance?.readScreenSnapshot(publishIndex = true)
+                         ?: "Layanan Aksesibilitas belum tersambung."
+                 } else {
+                     "Izin Accessibility Service belum aktif. Arahkan pengguna jika perintah membutuhkan kontrol layar."
+@@ -1407,7 +1407,7 @@ class AgentOrchestrator(
+                         allToolLogs.add(adSkipNote)
+                         stepHistory.add(adSkipNote)
+                         delay(500L)
+-                        rawScreenSnapshot = AndeeAccessibilityService.instance?.readScreenSnapshot()
++                        rawScreenSnapshot = AndeeAccessibilityService.instance?.readScreenSnapshot(publishIndex = true)
+                             ?: rawScreenSnapshot
+                         preAdReport = ScreenAdDetector.analyzeSnapshot(rawScreenSnapshot)
+                     }
+@@ -1498,8 +1498,23 @@ class AgentOrchestrator(
+                 var needsReplanFromUserInput = false
+                 var executedAnyToolInStep = false
+                 var allBlockedByRedundancy = true
++                var previousCallChangesScreen = false
++                val screenChangingTools = setOf(
++                    "tap_node", "tap_xy", "long_press", "tap_first_result", "scroll_and_tap",
++                    "scroll", "swipe", "drag_drop", "drag_node", "global_action",
++                    "open_app", "open_url", "browser_search", "play_youtube", "playstore_install"
++                )
+ 
+                 for (call in decision.toolCalls) {
++                    // Beberapa aksi dalam satu langkah: setelah aksi yang mengubah layar,
++                    // tunggu layar diam dulu sebelum aksi berikutnya.
++                    if (previousCallChangesScreen && call.toolName in screenControlTools) {
++                        AndeeAccessibilityService.instance?.awaitUiIdle(
++                            minWaitMs = 150L,
++                            quietMs = 250L,
++                            maxWaitMs = 1500L
++                        )
++                    }
+                     val redundancyCheck = ScreenAwarenessTracker.shouldBlockRedundantCall(
+                         call = call,
+                         currentFingerprint = currentFingerprint,
+@@ -1606,6 +1621,7 @@ class AgentOrchestrator(
+                     }
+ 
+                     executedAnyToolInStep = true
++                    previousCallChangesScreen = call.toolName in screenChangingTools
+                     executedStepRecords.add(
+                         ExecutedStepRecord(
+                             step = step,
+@@ -1618,7 +1634,9 @@ class AgentOrchestrator(
+ 
+                     val logText = when (result) {
+                         is ToolExecutionResult.Success -> {
+-                            executedSuccessCalls.add(call)
++                            // Simpan versi "portabel": nomor elemen (#12) diganti teks/ID elemennya,
++                            // karena nomor hanya berlaku untuk satu snapshot (penting untuk Skill & deteksi selesai).
++                            executedSuccessCalls.add(toPortableCall(call))
+                             lastSuccessfulOutput = result.output
+                             "${call.toolName}: ${result.output}"
+                         }
+@@ -1661,11 +1679,23 @@ class AgentOrchestrator(
+                     "browser_search", "open_url", "tap_node",
+                     "tap_first_result", "scroll_and_tap"
+                 )
+-                val waitMs = if (decision.toolCalls.any { it.toolName in navTools }) 1000L else 550L
++                val isNavStep = decision.toolCalls.any { it.toolName in navTools }
++                val waitMs = if (isNavStep) 1000L else 550L
+ 
+                 val postRawSnapshot = if (executedAnyToolInStep && permissions.isAccessibilityEnabled() && usedScreenControlTool) {
+-                    delay(waitMs)
+-                    AndeeAccessibilityService.instance?.readScreenSnapshot() ?: rawScreenSnapshot
++                    val svc = AndeeAccessibilityService.instance
++                    if (svc != null) {
++                        // Tunggu layar diam (berbasis event Accessibility), bukan jeda tetap.
++                        svc.awaitUiIdle(
++                            minWaitMs = if (isNavStep) 250L else 200L,
++                            quietMs = 300L,
++                            maxWaitMs = if (isNavStep) 3000L else 1800L,
++                            expectChangeWithinMs = if (isNavStep) 1200L else 0L
++                        )
++                    } else {
++                        delay(waitMs)
++                    }
++                    svc?.readScreenSnapshot() ?: rawScreenSnapshot
+                 } else {
+                     rawScreenSnapshot
+                 }
+@@ -2237,8 +2267,32 @@ class AgentOrchestrator(
+         }
+     }
+ 
++    private fun toPortableCall(call: AgentToolCall): AgentToolCall {
++        val svc = AndeeAccessibilityService.instance ?: return call
++        val refArgKeys = setOf("query", "target", "from_query", "to_query")
++        var changed = false
++        val mapped = call.arguments.mapValues { (key, value) ->
++            if (key in refArgKeys) {
++                val portable = svc.portableQueryForRef(value) ?: value
++                if (portable != value) changed = true
++                portable
++            } else value
++        }.filterKeys { it !in setOf("index", "element", "element_index", "target_index", "from_index", "to_index") }
++        val indexArg = call.arguments["index"] ?: call.arguments["element"] ?: call.arguments["element_index"]
++        val withIndexResolved = if (indexArg != null && mapped["query"].isNullOrBlank()) {
++            val portable = svc.portableQueryForRef("#${indexArg.trim().removePrefix("#")}")
++            if (portable != null && !portable.startsWith("#")) {
++                changed = true
++                mapped + ("query" to portable)
++            } else mapped
++        } else mapped
++        return if (changed || withIndexResolved.size != call.arguments.size) call.copy(arguments = withIndexResolved) else call
++    }
++
+     private fun formatToolActionLabel(call: AgentToolCall): String {
+-        val target = call.arguments.values.firstOrNull()?.take(28).orEmpty()
++        val target = (AndeeAccessibilityService.instance?.describeElementRef(
++            call.arguments["query"] ?: call.arguments["index"]?.let { "#${it.trim().removePrefix("#")}" }
++        ) ?: call.arguments.values.firstOrNull())?.take(28).orEmpty()
+         return when (call.toolName) {
+             "play_youtube" -> "Memutar YouTube: $target"
+             "playstore_install" -> "Mengunduh di Play Store: $target"
+diff --git a/app/src/main/java/com/example/core/SensitiveActionGuard.kt b/app/src/main/java/com/example/core/SensitiveActionGuard.kt
+index 521f824..25da364 100644
+--- a/app/src/main/java/com/example/core/SensitiveActionGuard.kt
++++ b/app/src/main/java/com/example/core/SensitiveActionGuard.kt
+@@ -33,6 +33,33 @@ object SensitiveActionGuard {
+         "konfirmasi pin", "authorize", "otorisasi"
+     )
+ 
++    private val elementRefRegex = Regex("""^(?:#\s*(\d{1,4})|\[(\d{1,4})\])$""")
++
++    private fun collectReferencedElementLines(call: AgentToolCall, screenSnapshot: String): List<String> {
++        if (screenSnapshot.isBlank()) return emptyList()
++        val numbers = mutableSetOf<Int>()
++        listOf("query", "target", "from_query", "to_query").forEach { key ->
++            val v = call.arguments[key]?.trim().orEmpty()
++            elementRefRegex.matchEntire(v)?.let { m ->
++                m.groupValues[1].ifEmpty { m.groupValues[2] }.toIntOrNull()?.let { numbers.add(it) }
++            }
++        }
++        listOf("index", "element", "element_index", "target_index", "from_index", "to_index").forEach { key ->
++            call.arguments[key]?.trim()?.removePrefix("#")?.removeSurrounding("[", "]")?.toIntOrNull()
++                ?.let { numbers.add(it) }
++        }
++        if (numbers.isEmpty()) return emptyList()
++        return screenSnapshot.lineSequence()
++            .map { it.trimStart() }
++            .filter { line -> numbers.any { n -> line.startsWith("- [$n] ") } }
++            .map { line ->
++                // Hanya ambil atribut teks agar kata seperti "id=format_toolbar" tidak memicu
++                // false positive kata kunci destruktif ("format").
++                Regex("""(?:text|desc|hint)="([^"]*)"""").findAll(line).joinToString(" ") { it.groupValues[1] }
++            }
++            .toList()
++    }
++
+     fun inspectToolCall(
+         call: AgentToolCall,
+         screenSnapshot: String,
+@@ -93,10 +120,18 @@ object SensitiveActionGuard {
+             return SensitiveActionAssessment(requiresConfirmation = false)
+         }
+ 
++        // Nomor elemen ("#12" / index="12") tidak mengandung kata kunci, jadi ambil baris
++        // elemen tersebut dari snapshot agar tombol "Bayar"/"Hapus akun" tetap tertangkap.
++        val referencedLines = collectReferencedElementLines(call, screenSnapshot)
++
+         val haystack = buildString {
+             append(targetArg.lowercase())
+             append(' ')
+             append(textArg.lowercase())
++            referencedLines.forEach { line ->
++                append(' ')
++                append(line.lowercase())
++            }
+         }.trim()
+ 
+         // For tap_xy, check if the screen around that area or active screen has clear payment/destructive buttons
+diff --git a/app/src/main/java/com/example/core/ToolSchemas.kt b/app/src/main/java/com/example/core/ToolSchemas.kt
+index bd8b4d4..881d91d 100644
+--- a/app/src/main/java/com/example/core/ToolSchemas.kt
++++ b/app/src/main/java/com/example/core/ToolSchemas.kt
+@@ -20,8 +20,8 @@ object ToolSchemas {
+         ),
+         ToolSpec(
+             name = "tap_node",
+-            description = "Mengetuk elemen UI berdasarkan teks, deskripsi konten, atau viewId.",
+-            parameters = mapOf("query" to "Teks atau ID target di layar")
++            description = "Mengetuk elemen UI. UTAMAKAN nomor elemen dari snapshot layar: query=\"#12\" (paling akurat). Teks/desc/viewId hanya bila nomor tidak tersedia.",
++            parameters = mapOf("query" to "Nomor elemen \"#12\" (disarankan) atau teks/ID target di layar")
+         ),
+         ToolSpec(
+             name = "tap_xy",
+@@ -31,7 +31,7 @@ object ToolSchemas {
+         ToolSpec(
+             name = "long_press",
+             description = "Menahan sentuhan (long press) pada elemen UI atau koordinat x, y.",
+-            parameters = mapOf("query" to "Teks/ID elemen target (opsional)", "x" to "Koordinat X (opsional)", "y" to "Koordinat Y (opsional)")
++            parameters = mapOf("query" to "Nomor elemen \"#12\" atau teks/ID elemen target (opsional)", "x" to "Koordinat X (opsional)", "y" to "Koordinat Y (opsional)")
+         ),
+         ToolSpec(
+             name = "drag_drop",
+@@ -41,7 +41,7 @@ object ToolSchemas {
+         ToolSpec(
+             name = "drag_node",
+             description = "Menyeret elemen UI dari satu teks/node ke node tujuan lain di layar.",
+-            parameters = mapOf("from_query" to "Teks/ID elemen yang diseret", "to_query" to "Teks/ID elemen atau area tujuan")
++            parameters = mapOf("from_query" to "Nomor \"#n\" atau teks/ID elemen yang diseret", "to_query" to "Nomor \"#n\" atau teks/ID elemen/area tujuan")
+         ),
+         ToolSpec(
+             name = "swipe",
+@@ -51,7 +51,7 @@ object ToolSchemas {
+         ToolSpec(
+             name = "type_text",
+             description = "Menulis/mengetik teks secara otomatis ke kolom input (mendukung tempel otomatis dan kirim/Enter).",
+-            parameters = mapOf("text" to "Teks untuk ditulis", "target" to "Label/hint kolom target (opsional)", "submit" to "true jika ingin otomatis menekan Kirim/Enter")
++            parameters = mapOf("text" to "Teks untuk ditulis", "target" to "Nomor kolom \"#n\" (disarankan) atau label/hint kolom target (opsional)", "submit" to "true jika ingin otomatis menekan Kirim/Enter")
+         ),
+         ToolSpec(
+             name = "fill_secret",
+@@ -133,7 +133,7 @@ object ToolSchemas {
+             name = "scroll_and_tap",
+             description = "Menggulir layar otomatis hingga menemukan elemen target lalu mengetuknya.",
+             parameters = mapOf(
+-                "query" to "Teks atau label elemen yang dicari",
++                "query" to "Teks atau label elemen yang dicari (elemen di luar layar belum punya nomor, jadi pakai teks)",
+                 "direction" to "Arah gulir: down | up | left | right (default down)"
+             )
+         ),
+diff --git a/app/src/main/java/com/example/device/AndeeAccessibilityService.kt b/app/src/main/java/com/example/device/AndeeAccessibilityService.kt
+index 4f1e6cd..bd64bdf 100644
+--- a/app/src/main/java/com/example/device/AndeeAccessibilityService.kt
++++ b/app/src/main/java/com/example/device/AndeeAccessibilityService.kt
+@@ -18,6 +18,7 @@ import android.os.Build
+ import android.os.Bundle
+ import android.os.Handler
+ import android.os.Looper
++import android.os.SystemClock
+ import android.speech.RecognitionListener
+ import android.speech.RecognizerIntent
+ import android.speech.SpeechRecognizer
+@@ -84,6 +85,8 @@ class AndeeAccessibilityService : AccessibilityService(),
+         private val _isConnected = MutableStateFlow(false)
+         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+ 
++        private val ELEMENT_REF_REGEX = Regex("""^(?:#\s*(\d{1,4})|\[(\d{1,4})\])$""")
++
+         private val _lastActivePackage = MutableStateFlow("")
+         val lastActivePackage: StateFlow<String> = _lastActivePackage.asStateFlow()
+ 
+@@ -125,6 +128,25 @@ class AndeeAccessibilityService : AccessibilityService(),
+     private var lastLearningSessionStartedAt = 0L
+     private val lastScrollMetrics = HashMap<String, Triple<Int, Int, Int>>() // key -> (scrollX, scrollY, fromIndex)
+ 
++    /**
++     * Elemen bernomor dari snapshot terakhir yang DILIHAT AI (publishIndex = true).
++     * AI mengetuk dengan query "#12" sehingga target pasti, bukan tebakan teks.
++     */
++    private data class IndexedElement(
++        val node: AccessibilityNodeInfo,
++        val bounds: Rect,
++        val signature: String,
++        val label: String,
++        val portableQuery: String
++    )
++
++    @Volatile
++    private var indexedElements: Map<Int, IndexedElement> = emptyMap()
++
++    /** Waktu (uptime) event perubahan UI terakhir dari aplikasi lain, untuk deteksi layar diam. */
++    @Volatile
++    private var lastUiChangeEventAt: Long = 0L
++
+     override fun onCreate() {
+         super.onCreate()
+         savedStateController.performRestore(null)
+@@ -167,6 +189,16 @@ class AndeeAccessibilityService : AccessibilityService(),
+             _lastActivePackage.value = pkg
+         }
+ 
++        // Catat perubahan UI dari aplikasi lain (overlay/orb milik A.S.U diabaikan agar animasinya
++        // tidak membuat layar dianggap "belum diam").
++        if (pkg != packageName) {
++            when (event.eventType) {
++                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
++                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
++                AccessibilityEvent.TYPE_VIEW_SCROLLED -> lastUiChangeEventAt = SystemClock.uptimeMillis()
++            }
++        }
++
+         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+             val now = System.currentTimeMillis()
+             if (now - lastOrbWatchdogCheckAt > 8_000L) {
+@@ -858,17 +890,131 @@ class AndeeAccessibilityService : AccessibilityService(),
+         return fallbackTopUrl
+     }
+ 
+-    fun readScreenSnapshot(maxNodes: Int = 90): String {
++    /**
++     * Membaca struktur layar. Setiap elemen diberi nomor `[n]`.
++     * @param publishIndex true bila snapshot ini yang akan dilihat AI; nomor elemennya disimpan
++     *   sehingga tool bisa memakai query "#n". Snapshot internal (deteksi selesai, helper) memakai false
++     *   agar tidak menimpa nomor yang sedang dirujuk AI.
++     */
++    fun readScreenSnapshot(maxNodes: Int = 90, publishIndex: Boolean = false): String {
+         val root = activeOrFallbackRoot()
+             ?: return "Tidak ada jendela aktif yang terbaca."
+         val activePkg = root.packageName?.toString() ?: _lastActivePackage.value
+         val metrics = resources.displayMetrics
+         val lines = mutableListOf<String>()
+         lines.add("Package aktif: $activePkg | Layar: ${metrics.widthPixels}x${metrics.heightPixels} px")
+-        traverseNodes(root, lines, maxNodes, depth = 0)
++        val collected = mutableListOf<IndexedElement>()
++        traverseNodes(root, lines, collected, maxNodes, depth = 0)
++        if (publishIndex) {
++            indexedElements = collected.withIndex().associate { (i, el) -> (i + 1) to el }
++        }
+         return lines.joinToString("\n")
+     }
+ 
++    /**
++     * Menunggu sampai layar "diam": tidak ada event perubahan UI selama [quietMs].
++     * Menggantikan jeda tetap (550/1000 ms) — lebih cepat bila aplikasi cepat, dan tidak membaca
++     * layar setengah-jadi bila aplikasi lambat. Mengembalikan lama menunggu (ms).
++     */
++    suspend fun awaitUiIdle(
++        minWaitMs: Long = 200L,
++        quietMs: Long = 300L,
++        maxWaitMs: Long = 2500L,
++        expectChangeWithinMs: Long = 0L
++    ): Long {
++        val start = SystemClock.uptimeMillis()
++        delay(minWaitMs.coerceAtLeast(0L))
++        while (true) {
++            val now = SystemClock.uptimeMillis()
++            if (now - start >= maxWaitMs) break
++            val sawChangeSinceStart = lastUiChangeEventAt >= start
++            // Untuk aksi navigasi (buka app/URL), aplikasi bisa lambat mulai merespons:
++            // tunggu sampai ada perubahan pertama (maks. expectChangeWithinMs) sebelum menilai "diam".
++            if (!sawChangeSinceStart && now - start < expectChangeWithinMs) {
++                delay(50L)
++                continue
++            }
++            if (now - lastUiChangeEventAt >= quietMs) break
++            delay(50L)
++        }
++        return SystemClock.uptimeMillis() - start
++    }
++
++    /** Deskripsi singkat elemen bernomor, mis. `#12 Button "Kirim"`, atau null bila nomor tidak dikenal. */
++    fun describeElementRef(query: String?): String? {
++        val idx = parseElementRef(query) ?: return null
++        val el = indexedElements[idx] ?: return null
++        return "#$idx ${el.label}"
++    }
++
++    /**
++     * Mengubah "#12" menjadi teks/ID elemennya (untuk Skill yang direkam, karena nomor elemen
++     * hanya berlaku pada satu snapshot). Query yang bukan nomor dikembalikan apa adanya.
++     */
++    fun portableQueryForRef(query: String?): String? {
++        val idx = parseElementRef(query) ?: return query
++        return indexedElements[idx]?.portableQuery?.takeIf { it.isNotBlank() } ?: query
++    }
++
++    private fun nodeSignature(node: AccessibilityNodeInfo): String {
++        // Isi kolom input berubah saat diketik, jadi untuk kolom edit pakai hint, bukan teks.
++        val text = if (node.isEditable) {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString()?.trim().orEmpty().take(45) else ""
++        } else {
++            node.text?.toString()?.trim().orEmpty().take(65)
++        }
++        val desc = node.contentDescription?.toString()?.trim().orEmpty().take(55)
++        val viewId = node.viewIdResourceName?.substringAfterLast('/')?.trim().orEmpty()
++        val cls = node.className?.toString()?.substringAfterLast('.')?.trim().orEmpty()
++        return "$cls|$text|$desc|$viewId".lowercase()
++    }
++
++    /**
++     * Mencari ulang node untuk nomor elemen. Node lama dipakai bila masih valid (refresh berhasil,
++     * terlihat, dan tanda pengenalnya sama). Bila tidak, dicari node dengan tanda pengenal yang sama
++     * yang posisinya paling dekat (mis. setelah layar sedikit bergeser). Bila tidak ada, null —
++     * TIDAK menebak elemen lain, agar AI membaca layar ulang.
++     */
++    private fun resolveIndexedNode(idx: Int): AccessibilityNodeInfo? {
++        val el = indexedElements[idx] ?: return null
++        val node = el.node
++        val stillValid = runCatching {
++            node.refresh() && node.isVisibleToUser && nodeSignature(node) == el.signature
++        }.getOrDefault(false)
++        if (stillValid) return node
++
++        // Cari pengganti hanya di jendela yang sama: bila sudah pindah ke layar/Activity lain,
++        // jangan mengetuk elemen "mirip" di layar baru.
++        val originalWindowId = runCatching { node.windowId }.getOrDefault(-1)
++        var best: AccessibilityNodeInfo? = null
++        var bestDist = Long.MAX_VALUE
++        val rect = Rect()
++        for (root in candidateRoots()) {
++            val queue = ArrayDeque<AccessibilityNodeInfo>()
++            queue.add(root)
++            while (queue.isNotEmpty()) {
++                val n = queue.removeFirst()
++                if (n.isVisibleToUser &&
++                    (originalWindowId == -1 || n.windowId == originalWindowId) &&
++                    nodeSignature(n) == el.signature
++                ) {
++                    n.getBoundsInScreen(rect)
++                    val dx = (rect.centerX() - el.bounds.centerX()).toLong()
++                    val dy = (rect.centerY() - el.bounds.centerY()).toLong()
++                    val dist = dx * dx + dy * dy
++                    if (dist < bestDist) {
++                        bestDist = dist
++                        best = n
++                    }
++                }
++                for (i in 0 until n.childCount) {
++                    n.getChild(i)?.let { queue.add(it) }
++                }
++            }
++        }
++        return best
++    }
++
+     private fun findFallbackAppRoot(): AccessibilityNodeInfo? {
+         return windows
+             .firstOrNull { win ->
+@@ -926,6 +1072,7 @@ class AndeeAccessibilityService : AccessibilityService(),
+     private fun traverseNodes(
+         node: AccessibilityNodeInfo?,
+         out: MutableList<String>,
++        collected: MutableList<IndexedElement>,
+         maxNodes: Int,
+         depth: Int
+     ) {
+@@ -968,7 +1115,23 @@ class AndeeAccessibilityService : AccessibilityService(),
+             )
+             val isSponsored = skipPriority == 0 &&
+                 ScreenAdDetector.containsSponsoredIndicator("$text $desc $hint", viewId)
++            val elementNumber = collected.size + 1
++            val shortLabel = buildString {
++                if (shortClass.isNotEmpty()) append(shortClass)
++                val main = text.ifEmpty { desc.ifEmpty { hint.ifEmpty { viewId } } }
++                if (main.isNotEmpty()) append(" \"${main.take(40)}\"")
++            }.trim()
++            collected.add(
++                IndexedElement(
++                    node = node,
++                    bounds = Rect(rect),
++                    signature = nodeSignature(node),
++                    label = shortLabel,
++                    portableQuery = text.ifEmpty { desc.ifEmpty { hint.ifEmpty { viewId } } }.take(65)
++                )
++            )
+             val label = buildString {
++                append("[$elementNumber] ")
+                 if (skipPriority >= 80 && (node.isClickable || node.parent?.isClickable == true)) {
+                     append("[TOMBOL_LEWATI_IKLAN] ")
+                 } else if (isSponsored) {
+@@ -987,7 +1150,7 @@ class AndeeAccessibilityService : AccessibilityService(),
+ 
+         for (i in 0 until node.childCount) {
+             if (out.size >= maxNodes) break
+-            traverseNodes(node.getChild(i), out, maxNodes, depth + 1)
++            traverseNodes(node.getChild(i), out, collected, maxNodes, depth + 1)
+         }
+     }
+ 
+@@ -1231,7 +1394,11 @@ class AndeeAccessibilityService : AccessibilityService(),
+         val roots = candidateRoots()
+         if (roots.isEmpty()) return false
+ 
+-        val targetedNode = if (!targetQuery.isNullOrBlank()) {
++        val refIdx = parseElementRef(targetQuery)
++        val targetedNode = if (refIdx != null) {
++            val node = resolveIndexedNode(refIdx) ?: return false
++            if (node.isEditable) node else findPasswordNode(node) ?: findFirstEditable(node) ?: return false
++        } else if (!targetQuery.isNullOrBlank()) {
+             roots.firstNotNullOfOrNull { root ->
+                 val match = findMatchingNode(root, targetQuery, preferClickableNonEditable = false)
+                 when {
+@@ -1492,7 +1659,7 @@ class AndeeAccessibilityService : AccessibilityService(),
+         if (tapNode(query)) return true
+         repeat(maxScrolls.coerceIn(1, 6)) {
+             if (!scroll(direction)) return false
+-            delay(450L)
++            awaitUiIdle(minWaitMs = 150L, quietMs = 250L, maxWaitMs = 1200L)
+             if (tapNode(query)) return true
+         }
+         return false
+@@ -1672,6 +1839,8 @@ class AndeeAccessibilityService : AccessibilityService(),
+         preferClickableNonEditable: Boolean = true
+     ): AccessibilityNodeInfo? {
+         if (query.isBlank()) return null
++        // Rujukan nomor elemen ("#12") → node pasti dari snapshot; tidak jatuh ke pencarian teks.
++        parseElementRef(query)?.let { return resolveIndexedNode(it) }
+         for (root in candidateRoots()) {
+             val match = findMatchingNode(root, query, preferClickableNonEditable)
+             if (match != null) return match
+@@ -1680,6 +1849,10 @@ class AndeeAccessibilityService : AccessibilityService(),
+     }
+ 
+     private fun findEditableAcrossWindows(targetQuery: String?): AccessibilityNodeInfo? {
++        parseElementRef(targetQuery)?.let { idx ->
++            val node = resolveIndexedNode(idx) ?: return null
++            return if (node.isEditable) node else findFirstEditable(node)
++        }
+         for (root in candidateRoots()) {
+             if (!targetQuery.isNullOrBlank()) {
+                 val match = findMatchingNode(root, targetQuery, preferClickableNonEditable = false)
+@@ -1744,12 +1917,7 @@ class AndeeAccessibilityService : AccessibilityService(),
+                 } else ""
+                 val id = node.viewIdResourceName?.substringAfterLast('/')?.lowercase().orEmpty()
+ 
+-                val targetsAdControl = q.contains("skip") ||
+-                    q.contains("lewati") ||
+-                    q.contains("tutup") ||
+-                    q.contains("close") ||
+-                    q.contains("iklan") ||
+-                    q.contains("ad")
++                val targetsAdControl = queryTargetsAdControl(q)
+ 
+                 val matches = text.contains(q) || desc.contains(q) || hint.contains(q) || id.contains(q)
+                 if (matches) {
+@@ -1815,4 +1983,21 @@ class AndeeAccessibilityService : AccessibilityService(),
+         }
+         return null
+     }
++
++    /**
++     * True bila query memang menargetkan tombol iklan. Dicek per KATA utuh — versi lama memakai
++     * `contains("ad")` sehingga "Add", "Download", "Upload", "Ada" ikut dianggap tombol iklan.
++     */
++    private fun queryTargetsAdControl(q: String): Boolean {
++        val words = q.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.toSet()
++        val adWords = setOf("skip", "lewati", "tutup", "close", "iklan", "ad", "ads")
++        return words.any { it in adWords }
++    }
++
++    /** "#12", "# 12", atau "[12]" → 12. Angka polos ("5") TIDAK dianggap nomor agar tetap bisa mengetuk teks "5". */
++    private fun parseElementRef(query: String?): Int? {
++        val q = query?.trim().orEmpty()
++        val m = ELEMENT_REF_REGEX.matchEntire(q) ?: return null
++        return (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()?.takeIf { it > 0 }
++    }
+ }
+diff --git a/app/src/main/java/com/example/device/DeviceCommsController.kt b/app/src/main/java/com/example/device/DeviceCommsController.kt
+index 27f441c..af10001 100644
+--- a/app/src/main/java/com/example/device/DeviceCommsController.kt
++++ b/app/src/main/java/com/example/device/DeviceCommsController.kt
+@@ -33,18 +33,58 @@ class DeviceCommsController(
+     },
+     private val remoteMcpClient: RemoteMcpClient = RemoteMcpClient()
+ ) {
+-    suspend fun executeTool(call: AgentToolCall, trigger: TurnTrigger): ToolExecutionResult {
++    /**
++     * AI boleh merujuk elemen dengan nomor dari snapshot: `index="12"`, `query="#12"`, atau `[12]`.
++     * Argumen angka (`index`, `element`, `target_index`, `from_index`, `to_index`) diubah menjadi
++     * bentuk "#12" pada argumen teks yang dipakai tool, sehingga semua tool lama ikut mendukung.
++     */
++    private fun normalizeElementRefArgs(call: AgentToolCall): AgentToolCall {
++        val args = call.arguments
++        val refKeys = listOf("index", "element", "element_index", "target_index", "from_index", "to_index")
++        if (refKeys.none { !args[it].isNullOrBlank() }) return call
++        fun ref(key: String): String? = args[key]?.trim()?.removePrefix("#")?.removeSurrounding("[", "]")
++            ?.toIntOrNull()?.takeIf { it > 0 }?.let { "#$it" }
++
++        val updated = args.toMutableMap()
++        val mainRef = ref("index") ?: ref("element") ?: ref("element_index")
++        when (call.toolName) {
++            "tap_node", "long_press", "scroll_and_tap" ->
++                if (mainRef != null) updated["query"] = mainRef
++            "type_text", "fill_secret" -> {
++                val t = ref("target_index") ?: mainRef
++                if (t != null) updated["target"] = t
++            }
++            "drag_node" -> {
++                ref("from_index")?.let { updated["from_query"] = it }
++                ref("to_index")?.let { updated["to_query"] = it }
++            }
++        }
++        return call.copy(arguments = updated)
++    }
++
++    private fun isElementRef(query: String?): Boolean =
++        query?.trim()?.let { it.startsWith("#") || (it.startsWith("[") && it.endsWith("]")) } == true
++
++    private fun staleRefMessage(query: String): String =
++        "Elemen $query sudah tidak ada/berubah di layar (nomor elemen hanya berlaku untuk snapshot terakhir). " +
++            "Baca kondisi layar terbaru lalu pilih nomor yang baru."
++
++    suspend fun executeTool(rawCall: AgentToolCall, trigger: TurnTrigger): ToolExecutionResult {
++        val call = normalizeElementRefArgs(rawCall)
+         return when (call.toolName) {
+             "read_screen" -> ensureAccessibility { service ->
+-                ToolExecutionResult.Success(service.readScreenSnapshot())
++                ToolExecutionResult.Success(service.readScreenSnapshot(publishIndex = true))
+             }
+ 
+             "tap_node" -> ensureAccessibility { service ->
+                 val query = call.arguments["query"].orEmpty()
++                val described = service.describeElementRef(query) ?: "'$query'"
+                 if (query.isBlank()) {
+                     ToolExecutionResult.Failure("Parameter 'query' wajib diisi untuk tap_node.")
+                 } else if (service.tapNode(query)) {
+-                    ToolExecutionResult.Success("Berhasil mengetuk elemen '$query'.")
++                    ToolExecutionResult.Success("Berhasil mengetuk elemen $described.")
++                } else if (isElementRef(query)) {
++                    ToolExecutionResult.Failure(staleRefMessage(query))
+                 } else {
+                     ToolExecutionResult.Failure("Elemen '$query' tidak ditemukan di layar.")
+                 }
+@@ -68,8 +108,11 @@ class DeviceCommsController(
+                 val y = call.arguments["y"]?.toFloatOrNull()
+                 when {
+                     query.isNotBlank() -> {
++                        val described = service.describeElementRef(query) ?: "'$query'"
+                         if (service.longPressNode(query)) {
+-                            ToolExecutionResult.Success("Berhasil menahan sentuhan pada '$query'.")
++                            ToolExecutionResult.Success("Berhasil menahan sentuhan pada $described.")
++                        } else if (isElementRef(query)) {
++                            ToolExecutionResult.Failure(staleRefMessage(query))
+                         } else {
+                             ToolExecutionResult.Failure("Elemen '$query' tidak ditemukan untuk long press.")
+                         }
+@@ -417,8 +460,9 @@ class DeviceCommsController(
+ 
+             "wait_and_read" -> ensureAccessibility { service ->
+                 val secs = (call.arguments["seconds"]?.toDoubleOrNull() ?: 1.5).coerceIn(0.5, 5.0)
+-                kotlinx.coroutines.delay((secs * 1000).toLong())
+-                ToolExecutionResult.Success(service.readScreenSnapshot())
++                // Tunggu hingga layar diam (maksimal `seconds`), bukan selalu penuh.
++                service.awaitUiIdle(minWaitMs = 300L, quietMs = 400L, maxWaitMs = (secs * 1000).toLong())
++                ToolExecutionResult.Success(service.readScreenSnapshot(publishIndex = true))
+             }
+ 
+             "ask_user_confirmation" -> {
+diff --git a/app/src/test/java/com/example/ElementRefGuardTest.kt b/app/src/test/java/com/example/ElementRefGuardTest.kt
+new file mode 100644
+index 0000000..2ed86dc
+--- /dev/null
++++ b/app/src/test/java/com/example/ElementRefGuardTest.kt
+@@ -0,0 +1,55 @@
++package com.example
++
++import com.example.core.AgentToolCall
++import com.example.core.ExecutionSafetyMode
++import com.example.core.ScreenAwarenessTracker
++import com.example.core.ScreenPerceptionHelper
++import com.example.core.SensitiveActionGuard
++import com.example.core.TurnTrigger
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * Memastikan ketukan dengan nomor elemen ("#n" / index) tetap diperiksa oleh SensitiveActionGuard,
++ * dan format snapshot bernomor tetap dikenali parser lama.
++ */
++class ElementRefGuardTest {
++
++    private val snapshot = """
++        Package aktif: com.shop.app | Layar: 1080x2400 px
++        - [1] [TextView] text="Keranjang" pos=(540,120)
++        - [2] [Button] text="Bayar Sekarang" id=btn_pay pos=(540,2200) [click]
++        - [3] [Button] text="Tambah ke wishlist" id=format_toolbar pos=(540,1800) [click]
++    """.trimIndent()
++
++    @Test
++    fun tapByHashRef_onPaymentButton_requiresConfirmation() {
++        val call = AgentToolCall("tap_node", mapOf("query" to "#2"))
++        val res = SensitiveActionGuard.inspectToolCall(call, snapshot, ExecutionSafetyMode.ASK_MODE, TurnTrigger.USER_TEXT)
++        assertTrue(res.requiresConfirmation)
++        assertEquals("FINANCIAL", res.category)
++    }
++
++    @Test
++    fun tapByIndexArg_onPaymentButton_requiresConfirmation() {
++        val call = AgentToolCall("tap_node", mapOf("index" to "2"))
++        val res = SensitiveActionGuard.inspectToolCall(call, snapshot, ExecutionSafetyMode.ASK_MODE, TurnTrigger.USER_TEXT)
++        assertTrue(res.requiresConfirmation)
++    }
++
++    @Test
++    fun tapByRef_onSafeButton_doesNotTriggerFromViewId() {
++        // id=format_toolbar tidak boleh memicu kata kunci destruktif "format".
++        val call = AgentToolCall("tap_node", mapOf("query" to "#3"))
++        val res = SensitiveActionGuard.inspectToolCall(call, snapshot, ExecutionSafetyMode.ASK_MODE, TurnTrigger.USER_TEXT)
++        assertFalse(res.requiresConfirmation)
++    }
++
++    @Test
++    fun numberedSnapshot_stillParsedByExistingHelpers() {
++        assertEquals(3, ScreenPerceptionHelper.countInteractiveLines(snapshot))
++        assertEquals("com.shop.app", ScreenAwarenessTracker.extractActivePackage(snapshot))
++    }
++}

@@ -1,0 +1,2939 @@
+diff --git a/THIRD_PARTY_NOTICES.md b/THIRD_PARTY_NOTICES.md
+new file mode 100644
+index 0000000..89d64d9
+--- /dev/null
++++ b/THIRD_PARTY_NOTICES.md
+@@ -0,0 +1,32 @@
++# Third-party notices
++
++## Mika — https://github.com/wangzan101/mika (Apache License 2.0)
++
++Beberapa konsep kontrol ponsel di A.S.U diadaptasi dari Mika dan ditulis ulang untuk arsitektur A.S.U
++(tidak ada file Mika yang disalin utuh):
++
++- Syarat tunggu per aksi `expect` / `expect_gone` / `expect_app` / `wait_stable` (`do_steps` di Mika)
++  → `app/src/main/java/com/example/core/StepConditions.kt`
++- Laporan efek aksi dan baca ulang teks input (`ActionEffect` di Mika)
++  → `AgentOrchestrator.kt`, `AndeeAccessibilityService.kt`
++- Pengetahuan per aplikasi dalam Markdown (`knowledge/apps/<app>/APP.md` di Mika)
++  → `app/src/main/java/com/example/core/AppKnowledge.kt`, `app/src/main/assets/knowledge/`
++- Rujukan elemen bernomor dengan deteksi kedaluwarsa (`RefStabilizer` di Mika)
++
++Copyright wangzan101 and Mika contributors. Licensed under the Apache License, Version 2.0:
++http://www.apache.org/licenses/LICENSE-2.0
++
++## scrcpy — https://github.com/Genymobile/scrcpy (Apache License 2.0)
++
++Cara membuat layar virtual dari proses ber-uid shell (Context yang mengaku `com.android.shell`,
++konstruktor `DisplayManager(Context)` lewat refleksi, kombinasi flag `VIRTUAL_DISPLAY_FLAG_*`) dan
++injeksi input ke display tertentu (`InputManager(Global).injectInputEvent` + `InputEvent.setDisplayId`)
++mengikuti pendekatan scrcpy, yang juga dipakai Mika. Kodenya ditulis ulang di
++`app/src/main/java/com/example/device/vscreen/AsuShellUserService.kt`.
++
++Copyright Genymobile and scrcpy contributors. Licensed under the Apache License, Version 2.0.
++
++## Shizuku API — https://github.com/RikkaApps/Shizuku-API
++
++Dipakai sebagai dependensi (`dev.rikka.shizuku:api` dan `:provider`) untuk menjalankan layanan
++layar virtual sebagai uid shell. Lihat lisensi di repositori tersebut.
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 3914b85..1122089 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -62,6 +62,8 @@ android {
+   buildFeatures {
+     compose = true
+     buildConfig = true
++    // AIDL untuk layanan shell Shizuku (layar virtual latar belakang)
++    aidl = true
+   }
+   testOptions { unitTests { isIncludeAndroidResources = true } }
+   dependenciesInfo {
+@@ -126,6 +128,9 @@ dependencies {
+   implementation(libs.okhttp)
+   // implementation(libs.play.services.location)
+   implementation(libs.retrofit)
++  // Layar virtual latar belakang (Shizuku UserService, berjalan sebagai uid shell)
++  implementation(libs.shizuku.api)
++  implementation(libs.shizuku.provider)
+   testImplementation(libs.androidx.compose.ui.test.junit4)
+   testImplementation(libs.androidx.core)
+   testImplementation(libs.androidx.junit)
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index f1b4245..c510548 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -19,3 +19,7 @@
+ # If you keep the line number information, uncomment this to
+ # hide the original source file name.
+ #-renamesourcefileattribute SourceFile
++
++# Layar latar belakang: Shizuku membuat AsuShellUserService lewat refleksi (konstruktor Context).
++-keep class com.example.device.vscreen.AsuShellUserService { public <init>(android.content.Context); *; }
++-keep class com.example.device.vscreen.IAsuShellService* { *; }
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 99daf5f..1c68dca 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -54,6 +54,15 @@
+                 android:resource="@xml/file_paths" />
+         </provider>
+ 
++        <!-- Shizuku: dipakai untuk layar virtual latar belakang (lihat device/vscreen). -->
++        <provider
++            android:name="rikka.shizuku.ShizukuProvider"
++            android:authorities="${applicationId}.shizuku"
++            android:enabled="true"
++            android:exported="true"
++            android:multiprocess="false"
++            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
++
+         <activity
+             android:name=".MainActivity"
+             android:exported="true"
+diff --git a/app/src/main/aidl/com/example/device/vscreen/IAsuShellService.aidl b/app/src/main/aidl/com/example/device/vscreen/IAsuShellService.aidl
+new file mode 100644
+index 0000000..6a91cdb
+--- /dev/null
++++ b/app/src/main/aidl/com/example/device/vscreen/IAsuShellService.aidl
+@@ -0,0 +1,39 @@
++// Layanan shell A.S.U yang dijalankan Shizuku sebagai uid shell (2000).
++// Sengaja TIDAK ada metode "jalankan perintah bebas": hanya operasi layar virtual yang tervalidasi.
++package com.example.device.vscreen;
++
++interface IAsuShellService {
++    /** Wajib untuk Shizuku UserService (kode transaksi tetap). */
++    void destroy() = 16777114;
++
++    /** Membuat layar virtual (atau mengembalikan yang sudah ada). Hasil: displayId, atau -1 bila gagal. */
++    int createDisplay(int width, int height, int densityDpi) = 1;
++
++    /** Menghapus layar virtual; aplikasi di dalamnya ikut ditutup. */
++    void releaseDisplay() = 2;
++
++    /** displayId aktif, atau -1. */
++    int getDisplayId() = 3;
++
++    /** Membuka komponen launcher "paket/kelas" di layar virtual. */
++    boolean launchComponent(String flattenedComponent) = 4;
++
++    /** Membuka URL http/https di layar virtual. */
++    boolean openUrl(String url) = 5;
++
++    boolean tap(int x, int y) = 6;
++    boolean longPress(int x, int y, long durationMs) = 7;
++    boolean swipe(int x1, int y1, int x2, int y2, long durationMs) = 8;
++
++    /** Hanya kode tombol navigasi yang diizinkan (BACK, ENTER, DEL, TAB, ESCAPE, panah, dll). */
++    boolean key(int keyCode) = 9;
++
++    /** Tangkapan bingkai terakhir layar virtual dalam JPEG (null bila belum ada bingkai). */
++    byte[] captureJpeg(int maxDimension, int quality) = 10;
++
++    /** Pesan galat terakhir untuk ditampilkan ke pengguna/log. */
++    String lastError() = 11;
++
++    /** uid proses layanan (2000 = shell, 0 = root). */
++    int serviceUid() = 12;
++}
+diff --git a/app/src/main/assets/knowledge/chrome.md b/app/src/main/assets/knowledge/chrome.md
+new file mode 100644
+index 0000000..5a9fa6a
+--- /dev/null
++++ b/app/src/main/assets/knowledge/chrome.md
+@@ -0,0 +1,6 @@
++packages: com.android.chrome
++## Google Chrome
++- Bilah alamat di atas (id `url_bar`/"Telusuri atau ketik URL"): ketuk → `type_text` alamat/kata kunci dengan submit=true.
++- Untuk membuka alamat yang sudah pasti, `open_url` lebih cepat daripada mengetik.
++- Dialog "Izinkan notifikasi/lokasi" dari situs: pilih "Blokir"/"Jangan izinkan" kecuali pengguna minta.
++- Kolom sandi: gunakan `fill_secret`, jangan `type_text`.
+diff --git a/app/src/main/assets/knowledge/playstore.md b/app/src/main/assets/knowledge/playstore.md
+new file mode 100644
+index 0000000..aedaa51
+--- /dev/null
++++ b/app/src/main/assets/knowledge/playstore.md
+@@ -0,0 +1,6 @@
++packages: com.android.vending
++## Google Play Store
++- Cari: ketuk kolom "Telusuri aplikasi & game"/"Search apps & games" → ketik nama → pilih hasil yang nama DAN pengembangnya cocok (banyak aplikasi tiruan).
++- Lebih cepat bila package diketahui: `open_url` ke `https://play.google.com/store/apps/details?id=<package>` (terbuka langsung di Play Store).
++- Tombol: "Instal"/"Install", "Buka"/"Open", "Perbarui"/"Update", "Copot"/"Uninstall". Setelah Instal, tunggu dengan syarat `expect="Buka|Open"` (timeout_s hingga 20) daripada membaca layar berulang.
++- Aplikasi berbayar/pembelian dalam aplikasi: JANGAN konfirmasi pembayaran; serahkan ke pengguna.
+diff --git a/app/src/main/assets/knowledge/settings.md b/app/src/main/assets/knowledge/settings.md
+new file mode 100644
+index 0000000..7718764
+--- /dev/null
++++ b/app/src/main/assets/knowledge/settings.md
+@@ -0,0 +1,7 @@
++packages: com.android.settings
++## Setelan Android
++Tata letak berbeda tiap merek (Samsung, Xiaomi, Oppo/Realme, Vivo, Pixel). Selalu gunakan kolom pencarian di atas Setelan ("Cari setelan"/"Search settings") daripada menebak menu: ketik nama setelan → ketuk hasil yang cocok.
++- Wi-Fi, Bluetooth, mode pesawat, senter, rotasi lebih cepat lewat panel cepat: `global_action` notifikasi/quick settings, lalu ketuk ubinnya.
++- Izin aplikasi: Setelan → Aplikasi → pilih aplikasi → Izin.
++- Jangan mengubah opsi pengembang, reset pabrik, akun, atau keamanan/kunci layar tanpa permintaan jelas; itu aksi berisiko.
++- Sakelar (Switch) berstatus `[ON]/[OFF]` di snapshot; periksa status sebelum mengetuk agar tidak membalik yang sudah benar.
+diff --git a/app/src/main/assets/knowledge/whatsapp.md b/app/src/main/assets/knowledge/whatsapp.md
+new file mode 100644
+index 0000000..86542ea
+--- /dev/null
++++ b/app/src/main/assets/knowledge/whatsapp.md
+@@ -0,0 +1,24 @@
++packages: com.whatsapp, com.whatsapp.w4b
++## WhatsApp / WhatsApp Business
++Label bisa berbahasa Indonesia atau Inggris (ikut bahasa sistem). WhatsApp Business (com.whatsapp.w4b) tampilannya hampir sama.
++
++### Tab bawah
++Chat (Chats) · Pembaruan (Updates, berisi Status & Saluran) · Komunitas (Communities) · Panggilan (Calls). WA Business bisa punya tab/menu Alat (Tools).
++
++### Kirim pesan ke kontak
++1. Tab Chat → ikon/kolom Cari (Search) di atas.
++2. Ketik nama kontak → ketuk hasil yang namanya PERSIS cocok (hati-hati nama mirip).
++3. Kolom pesan bawah ("Ketik pesan"/"Message") → `type_text`.
++4. Tombol kirim baru muncul setelah ada teks (ikon mikrofon berubah jadi panah kirim, desc "Kirim"/"Send").
++Lebih cepat bila nomor diketahui: `open_url` ke `https://wa.me/62xxxxxxxxxx?text=...` lalu ketuk Kirim.
++
++### Buat status (teks/foto)
++1. Tab Pembaruan (Updates).
++2. Status teks: ikon pensil (desc "Status teks"/"Text status"; di beberapa versi ada di tombol melayang kecil di atas ikon kamera). Status foto/video: ikon kamera atau "Tambahkan status"/"Add status".
++3. Ketik teks atau pilih media dari galeri → tombol kirim (panah, desc "Kirim"/"Send").
++4. Sebelum mengirim, privasi status mengikuti pengaturan "Privasi status" (Kontak saya / Kecuali... / Hanya bagikan dengan...).
++
++### Catatan
++- Pesan terkirim: centang satu/dua di gelembung terakhir. Jangan mengulang kirim bila sudah ada gelembung baru.
++- Kirim gambar: ikon klip/lampiran (desc "Lampirkan"/"Attach") → Galeri.
++- Jangan membuka atau mengubah Setelan > Akun/Privasi kecuali diminta.
+diff --git a/app/src/main/assets/knowledge/youtube.md b/app/src/main/assets/knowledge/youtube.md
+new file mode 100644
+index 0000000..8c7e987
+--- /dev/null
++++ b/app/src/main/assets/knowledge/youtube.md
+@@ -0,0 +1,6 @@
++packages: com.google.android.youtube
++## YouTube
++- Cari: ikon kaca pembesar (desc "Telusuri"/"Search") di kanan atas → ketik → Enter (`type_text` dengan submit=true).
++- Iklan: tombol "Lewati"/"Skip" muncul setelah beberapa detik; tunggu dengan syarat `expect="Lewati|Skip"` lalu ketuk. Jangan mengetuk area iklan lain.
++- Tab bawah: Beranda, Shorts, (+) Buat, Langganan, Anda/Kamu.
++- Memutar video tertentu lebih cepat dengan tool `play_youtube` bila tersedia.
+diff --git a/app/src/main/java/com/example/core/AgentBrain.kt b/app/src/main/java/com/example/core/AgentBrain.kt
+index 99af52e..ab70407 100644
+--- a/app/src/main/java/com/example/core/AgentBrain.kt
++++ b/app/src/main/java/com/example/core/AgentBrain.kt
+@@ -86,13 +86,19 @@ class AgentBrain {
+                         "arg3Key" to Schema.string(description = "Nama parameter ketiga"),
+                         "arg3Val" to Schema.string(description = "Nilai parameter ketiga"),
+                         "arg4Key" to Schema.string(description = "Nama parameter keempat"),
+-                        "arg4Val" to Schema.string(description = "Nilai parameter keempat")
++                        "arg4Val" to Schema.string(description = "Nilai parameter keempat"),
++                        "arg5Key" to Schema.string(description = "Nama parameter kelima (mis. syarat expect / expect_app)"),
++                        "arg5Val" to Schema.string(description = "Nilai parameter kelima"),
++                        "arg6Key" to Schema.string(description = "Nama parameter keenam (mis. timeout_s)"),
++                        "arg6Val" to Schema.string(description = "Nilai parameter keenam")
+                     ),
+                     optionalProperties = listOf(
+                         "arg1Key", "arg1Val",
+                         "arg2Key", "arg2Val",
+                         "arg3Key", "arg3Val",
+-                        "arg4Key", "arg4Val"
++                        "arg4Key", "arg4Val",
++                        "arg5Key", "arg5Val",
++                        "arg6Key", "arg6Val"
+                     )
+                 ),
+                 description = "Daftar tool yang harus dijalankan berurutan pada langkah ini"
+@@ -115,6 +121,11 @@ class AgentBrain {
+           3. Membuka browser untuk mencari atau membuka situs langsung di layar pengguna: panggil `browser_search` (`query`). Bedakan dengan `web_search`: gunakan `web_search` (+ `fetch_webpage`) jika pengguna bertanya informasi terkini untuk kamu jawab/rangkum di chat (`isDone = false`), dan gunakan `browser_search` jika pengguna menyuruh membuka browser di layar!
+         - Konfirmasi & Bantuan Lanjutan via Overlay Layar (`ask_user_confirmation`):
+           Jika kamu menemui layar sensitif/ambigu saat mengendalikan layar (mis. tombol bayar/beli, hapus data, login/OTP/CAPTCHA, iklan yang tidak bisa dilewati, memilih di antara beberapa akun/item mirip, atau layar tetap macet setelah beberapa upaya), panggil `ask_user_confirmation` (`title`, `message`, `confirm_label`) dengan `isDone = false` agar muncul overlay langsung di atas layar untuk meminta bantuan atau konfirmasi pengguna!
++        - Nomor Elemen (AKURASI UTAMA): setiap elemen di `KONDISI LAYAR` diawali nomor seperti `- [12] [Button] text="Kirim"`. Untuk mengetuk/menahan/mengetik/menyeret elemen yang TERLIHAT, SELALU rujuk nomornya: `tap_node` (`query="#12"`), `long_press` (`query="#12"`), `type_text` (`target="#7"`), `drag_node` (`from_query="#3"`, `to_query="#9"`). Nomor hanya berlaku untuk snapshot TERBARU — jangan memakai nomor dari langkah sebelumnya setelah layar berubah. Gunakan teks hanya untuk `scroll_and_tap` (elemen di luar layar) dan `tap_xy` hanya bila elemen tidak ada di daftar.
++        - Hemat Langkah (do_steps): dalam SATU langkah kirim beberapa `toolCalls` berurutan (maks. ~10) untuk alur yang sudah jelas, termasuk yang berpindah layar. Beri aksi yang memicu perpindahan/loading SYARAT TUNGGU yang dicek otomatis oleh kode, lewat parameter tambahan: `expect` (teks yang harus muncul; alternatif dipisah `|`), `expect_gone` (teks yang harus hilang, mis. "Memuat"), `expect_app` (package/nama app yang harus tampil, mis. "whatsapp"), `wait_stable` ("true" = tunggu layar diam), `timeout_s` (default 8, maks 20). Contoh satu langkah: `open_app`(app_name="WhatsApp", expect_app="whatsapp", expect="Chat|Chats") → `tap_node`(query="Cari", expect="Tanya Meta AI|Cari") → `type_text`(text="Budi", expect="Budi"). Aksi setelah perpindahan layar TIDAK boleh memakai nomor `#n` (nomor itu milik snapshot lama) — pakai teks. Bila satu aksi gagal, tidak menimbulkan perubahan, syaratnya tak terpenuhi, atau aplikasi berganti tanpa diduga, sisa aksi otomatis dihentikan dan kamu akan melihat layar terbaru.
++        - Efek Aksi: hasil tool memuat catatan `↳ efek: ...`. Bila tertulis TIDAK TERDETEKSI PERUBAHAN LAYAR, jangan ulangi aksi yang sama persis; coba elemen lain, scroll, atau `tap_xy`. Bila `type_text` memberi PERINGATAN isi tidak cocok, periksa kolom sebelum mengirim.
++        - Pengetahuan Aplikasi: bila ada bagian `=== PENGETAHUAN APLIKASI ===`, ikuti petunjuk alur di sana untuk aplikasi tersebut.
++        - Layar Latar Belakang: bila pengguna meminta tugas dikerjakan "di latar belakang", "tanpa mengganggu", atau sambil ia memakai HP, panggil `switch_screen`(target="background") lebih dulu. Layar itu tidak terlihat pengguna dan awalnya KOSONG: buka aplikasi dengan `open_app`/`open_url` (bukan `global_action` home/recents). Di sana hanya `global_action` back yang berlaku; notifikasi, pengaturan cepat, dan `system_control` tetap milik layar utama. Snapshot berlabel `[LAYAR LATAR BELAKANG #n]` menandakan kamu sedang bekerja di sana. Setelah tugas selesai panggil `switch_screen`(target="close") kecuali pengguna ingin aplikasinya tetap terbuka; bila pengguna perlu melihat hasilnya, sampaikan lewat `spokenReply`.
+         - Kontrol Penuh Layar & Menulis Otomatis: gunakan `read_screen` untuk melihat posisi/teks/hint node, lalu `tap_node`/`tap_xy`, `tap_first_result`, `scroll_and_tap` (otomatis scroll mencari elemen lalu klik), `wait_and_read` (tunggu loading layar), `long_press`, `drag_drop` (`start_x`,`start_y`,`end_x`,`end_y`), `drag_node` (`from_query`,`to_query`), `swipe`, `scroll`, serta `type_text` (`text`, `target`, `submit="true"` bila langsung kirim/Enter).
+         - Kontrol & Setting Sistem HP: gunakan `system_control` untuk volume (`volume_up`, `volume_down`, `volume_set`, `mute`, `unmute`), `ringer_mode` (`normal`/`vibrate`/`silent`), `flashlight_on`/`flashlight_off`, atau membuka panel `wifi`, `internet`, `volume_panel`, `bluetooth`, `sound`, `display`, `battery`, `location`, `airplane`, `nfc`, `hotspot`, `date_time`, `language`, `apps`, `storage`, `security`, `settings`. Gunakan `global_action` untuk `back`, `home`, `recents`, `notifications`, `quick_settings`, `power_dialog`, `lock_screen`, `screenshot`, `all_apps`.
+         - Notifikasi & Aksi Cepat Suara: lihat bagian NOTIFIKASI TERDETEKSI TERBARU. Jika pengguna meminta ringkasan notifikasi, panggil `summarize_notifications` (atau `read_notifications`). Jika pengguna memberi perintah suara/teks untuk membalas ("Reply"/"Balas"), mengarsipkan ("Archive"/"Arsipkan"), menandai terbaca, atau menghapus notifikasi, panggil `notification_action` (`action`, `reply_text`, `target`) lalu set `isDone = true` setelah selesai kecuali masih ada langkah lain.
+@@ -127,7 +138,7 @@ class AgentBrain {
+         - DETEKSI, PENGABAIAN & JALUR ALTERNATIF IKLAN:
+           1. Perhatikan penanda `[IKLAN]`, `[TOMBOL_LEWATI_IKLAN]`, dan blok `[DETEKSI IKLAN DI LAYAR]` pada kondisi layar.
+           2. ABAIKAN kartu, tautan, atau hasil pencarian bertanda `[IKLAN]`, `Sponsored`, `Bersponsor`, `Ad`, atau `Promoted`; pilih hasil organik di bawahnya atau lakukan `scroll("down")` untuk melewatinya.
+-          3. Jika iklan full-screen/pop-up/video pra-putar menghalangi layar: ketuk tombol `[TOMBOL_LEWATI_IKLAN]` (`Skip Ad`, `Lewati Iklan`, `Tutup`, `X`) dengan `tap_node` atau `tap_xy`. Jika masih ada hitung mundur iklan, panggil `wait_and_read` secukupnya, atau coba `global_action("back")` / jalur alternatif (mis. buka situs langsung dengan `open_url`).
++          3. Jika iklan full-screen/pop-up/video pra-putar menghalangi layar: ketuk tombol `[TOMBOL_LEWATI_IKLAN]` (`Skip Ad`, `Lewati Iklan`, `Tutup`, `X`) dengan `tap_node` memakai nomornya (`query="#n"`), atau `tap_xy` bila tidak bernomor. Jika masih ada hitung mundur iklan, panggil `wait_and_read` secukupnya, atau coba `global_action("back")` / jalur alternatif (mis. buka situs langsung dengan `open_url`).
+           4. Jika iklan tidak bisa ditutup/dilewati atau layar macet setelah mencoba alternatif, panggil `ask_user_confirmation` agar pengguna bisa membantu melewatinya atau memberi instruksi lanjutan.
+         - Mode Headset & Active Sensing (`headset_mode`): jika pengguna meminta mengaktifkan/mematikan Mode Headset atau Active Sensing Bluetooth (mis. "Aktifkan mode headset", "Matikan mode headset", "Nyalakan active sensing headset", "Cek status mode headset"), panggil tool `headset_mode` (`action`: `enable` | `disable` | `toggle` | `status`, `active_sensing`: `true` | `false`).
+         - Belajar & Referensi Notebook (`save_memory`, `search_memory`):
+@@ -326,7 +337,9 @@ class AgentBrain {
+             if (screenBitmap != null && !screenBitmap.isRecycled) {
+                 appendLine("[VISION FALLBACK AKTIF: Screenshot layar dilampirkan (${screenBitmap.width}x${screenBitmap.height}) untuk membaca tombol/ikon tanpa teks]")
+             }
+-            appendLine(screenTreeSnapshot.take(3500))
++            // Dulu dipotong 3500 karakter (±40 elemen) sehingga tombol di bawah layar sering tak terlihat AI.
++            // 12000 = snapshot 90 elemen + blok PENGETAHUAN APLIKASI (maks 2500).
++            appendLine(screenTreeSnapshot.take(12000))
+             appendLine()
+             appendLine("=== SKILLS / ALUR OTOMASI SIAP PAKAI ===")
+             appendLine(skillsBlock)
+@@ -978,6 +991,12 @@ class AgentBrain {
+                 val k4 = item.optString("arg4Key").trim()
+                 val v4 = item.optString("arg4Val")
+                 if (k4.isNotEmpty()) args[k4] = v4
++                val k5 = item.optString("arg5Key").trim()
++                val v5 = item.optString("arg5Val")
++                if (k5.isNotEmpty()) args[k5] = v5
++                val k6 = item.optString("arg6Key").trim()
++                val v6 = item.optString("arg6Val")
++                if (k6.isNotEmpty()) args[k6] = v6
+ 
+                 // Support standard {"arguments": {...}} or {"args": {...}}
+                 val nestedArgs = item.optJSONObject("arguments") ?: item.optJSONObject("args")
+@@ -994,6 +1013,7 @@ class AgentBrain {
+                     "toolName", "name", "tool",
+                     "arg1Key", "arg1Val", "arg2Key", "arg2Val",
+                     "arg3Key", "arg3Val", "arg4Key", "arg4Val",
++                    "arg5Key", "arg5Val", "arg6Key", "arg6Val",
+                     "arguments", "args"
+                 )
+                 val topKeys = item.keys()
+diff --git a/app/src/main/java/com/example/core/AgentOrchestrator.kt b/app/src/main/java/com/example/core/AgentOrchestrator.kt
+index 96f1090..4a98812 100644
+--- a/app/src/main/java/com/example/core/AgentOrchestrator.kt
++++ b/app/src/main/java/com/example/core/AgentOrchestrator.kt
+@@ -1257,7 +1257,7 @@ class AgentOrchestrator(
+         var usedScreenControlTool = false
+         var resultOutcome: Result<String> = Result.success("Tugas selesai diproses.")
+         val screenControlTools = setOf(
+-            "open_app", "play_youtube", "playstore_install", "browser_search", "open_url",
++            "open_app", "play_youtube", "playstore_install", "browser_search", "open_url", "switch_screen",
+             "tap_node", "tap_xy", "long_press", "drag_drop", "drag_node", "swipe",
+             "type_text", "fill_secret", "scroll", "scroll_and_tap", "tap_first_result",
+             "wait_and_read", "global_action", "system_control", "ask_user_confirmation"
+@@ -1388,7 +1388,7 @@ class AgentOrchestrator(
+                 }
+ 
+                 var rawScreenSnapshot = if (permissions.isAccessibilityEnabled()) {
+-                    AndeeAccessibilityService.instance?.readScreenSnapshot()
++                    AndeeAccessibilityService.instance?.readScreenSnapshot(publishIndex = true)
+                         ?: "Layanan Aksesibilitas belum tersambung."
+                 } else {
+                     "Izin Accessibility Service belum aktif. Arahkan pengguna jika perintah membutuhkan kontrol layar."
+@@ -1407,7 +1407,7 @@ class AgentOrchestrator(
+                         allToolLogs.add(adSkipNote)
+                         stepHistory.add(adSkipNote)
+                         delay(500L)
+-                        rawScreenSnapshot = AndeeAccessibilityService.instance?.readScreenSnapshot()
++                        rawScreenSnapshot = AndeeAccessibilityService.instance?.readScreenSnapshot(publishIndex = true)
+                             ?: rawScreenSnapshot
+                         preAdReport = ScreenAdDetector.analyzeSnapshot(rawScreenSnapshot)
+                     }
+@@ -1469,7 +1469,10 @@ class AgentOrchestrator(
+                 val decision = try {
+                     brain.think(
+                         userGoal = cleanPrompt,
+-                        screenTreeSnapshot = screenSnapshot,
++                        screenTreeSnapshot = screenSnapshot + AppKnowledge.blockFor(
++                            AndeeAccessibilityService.instance?.assets,
++                            ScreenAwarenessTracker.extractActivePackage(screenSnapshot)
++                        ),
+                         stepHistory = stepHistory,
+                         memories = memories,
+                         vaultLabels = vaultLabels,
+@@ -1498,8 +1501,38 @@ class AgentOrchestrator(
+                 var needsReplanFromUserInput = false
+                 var executedAnyToolInStep = false
+                 var allBlockedByRedundancy = true
++                var previousCallChangesScreen = false
++                // Aksi yang efeknya dicek (layar berubah atau tidak) bila tidak membawa syarat sendiri.
++                val effectCheckedTools = setOf(
++                    "tap_node", "tap_xy", "long_press", "tap_first_result",
++                    "scroll", "swipe", "drag_drop", "drag_node", "global_action"
++                )
++                // Aksi yang memang wajar membuat aplikasi aktif berganti.
++                val appSwitchingTools = setOf(
++                    "open_app", "open_url", "browser_search", "play_youtube", "playstore_install",
++                    "global_action", "tap_first_result", "switch_screen"
++                )
++                val screenChangingTools = setOf(
++                    "tap_node", "tap_xy", "long_press", "tap_first_result", "scroll_and_tap",
++                    "scroll", "swipe", "drag_drop", "drag_node", "global_action",
++                    "open_app", "open_url", "browser_search", "play_youtube", "playstore_install",
++                    "switch_screen"
++                )
+ 
+-                for (call in decision.toolCalls) {
++                for ((callIndex, rawCall) in decision.toolCalls.withIndex()) {
++                    // Syarat tunggu per aksi (konsep do_steps Mika): expect / expect_gone / expect_app / wait_stable.
++                    val stepCondition = StepConditions.parse(rawCall.arguments)
++                    val call = StepConditions.strip(rawCall)
++                    val hasMoreCalls = callIndex < decision.toolCalls.lastIndex
++                    // Beberapa aksi dalam satu langkah: setelah aksi yang mengubah layar,
++                    // tunggu layar diam dulu sebelum aksi berikutnya.
++                    if (previousCallChangesScreen && call.toolName in screenControlTools) {
++                        AndeeAccessibilityService.instance?.awaitUiIdle(
++                            minWaitMs = 150L,
++                            quietMs = 250L,
++                            maxWaitMs = 1500L
++                        )
++                    }
+                     val redundancyCheck = ScreenAwarenessTracker.shouldBlockRedundantCall(
+                         call = call,
+                         currentFingerprint = currentFingerprint,
+@@ -1578,6 +1611,10 @@ class AgentOrchestrator(
+                         }
+                     }
+ 
++                    val effectSvc = AndeeAccessibilityService.instance
++                    val actionMarker = effectSvc?.uiChangeMarker()
++                    val pkgBefore = effectSvc?.currentActivePackage().orEmpty()
++
+                     // Handle ask_user_confirmation cleanly with MCP input propagation when invoked via MCP
+                     val result = if (call.toolName == "ask_user_confirmation" && onNeedsInput != null) {
+                         val qTitle = call.arguments["title"].orEmpty().ifBlank { "Konfirmasi Lanjutan" }
+@@ -1606,6 +1643,7 @@ class AgentOrchestrator(
+                     }
+ 
+                     executedAnyToolInStep = true
++                    previousCallChangesScreen = call.toolName in screenChangingTools
+                     executedStepRecords.add(
+                         ExecutedStepRecord(
+                             step = step,
+@@ -1618,7 +1656,9 @@ class AgentOrchestrator(
+ 
+                     val logText = when (result) {
+                         is ToolExecutionResult.Success -> {
+-                            executedSuccessCalls.add(call)
++                            // Simpan versi "portabel": nomor elemen (#12) diganti teks/ID elemennya,
++                            // karena nomor hanya berlaku untuk satu snapshot (penting untuk Skill & deteksi selesai).
++                            executedSuccessCalls.add(toPortableCall(call))
+                             lastSuccessfulOutput = result.output
+                             "${call.toolName}: ${result.output}"
+                         }
+@@ -1636,15 +1676,73 @@ class AgentOrchestrator(
+                             "${call.toolName} GAGAL: ${result.error}"
+                         }
+                     }
+-                    allToolLogs.add(logText)
+-                    stepHistory.add(logText)
++                    // --- Efek aksi & syarat tunggu (konsep ActionEffect + do_steps dari Mika) ---
++                    var stopBatchReason: String? = null
++                    val effectNote = StringBuilder()
++                    if (result is ToolExecutionResult.Success && effectSvc != null && actionMarker != null) {
++                        if (stepCondition != null) {
++                            val outcome = StepConditions.await(stepCondition, effectSvc.screenProbe)
++                            previousCallChangesScreen = false
++                            if (outcome.met) {
++                                effectNote.append(" ↳ ${outcome.detail} dalam ${outcome.waitedMs} ms.")
++                            } else {
++                                stepHadFailure = true
++                                effectNote.append(" ↳ SYARAT TIDAK TERPENUHI setelah ${outcome.waitedMs} ms: ${outcome.detail}.")
++                                stopBatchReason = "syarat aksi '${call.toolName}' tidak terpenuhi"
++                            }
++                        } else if (call.toolName in effectCheckedTools) {
++                            effectSvc.awaitUiIdle(
++                                minWaitMs = 200L,
++                                quietMs = 250L,
++                                maxWaitMs = 1500L,
++                                expectChangeWithinMs = 700L
++                            )
++                            previousCallChangesScreen = false
++                            if (effectSvc.uiChangedSince(actionMarker)) {
++                                effectNote.append(" ↳ efek: layar berubah.")
++                            } else {
++                                effectNote.append(
++                                    " ↳ efek: TIDAK TERDETEKSI PERUBAHAN LAYAR. Belum tentu gagal, tapi jangan ulangi aksi " +
++                                        "yang sama persis; periksa layar dan pilih elemen/cara lain."
++                                )
++                                stopBatchReason = "aksi '${call.toolName}' tidak menimbulkan perubahan layar"
++                            }
++                        }
++                        // Aplikasi berganti tanpa diduga di tengah rangkaian aksi → hentikan sisanya.
++                        if (stopBatchReason == null && hasMoreCalls &&
++                            call.toolName !in appSwitchingTools && stepCondition?.expectApp == null
++                        ) {
++                            val pkgAfter = effectSvc.currentActivePackage()
++                            if (pkgBefore.isNotBlank() && pkgAfter.isNotBlank() && pkgAfter != pkgBefore &&
++                                pkgAfter != "com.android.systemui"
++                            ) {
++                                effectNote.append(" ↳ aplikasi berganti dari $pkgBefore ke $pkgAfter.")
++                                stopBatchReason = "aplikasi berganti tanpa diduga ke $pkgAfter"
++                            }
++                        }
++                    } else if (result !is ToolExecutionResult.Success) {
++                        stopBatchReason = "aksi '${call.toolName}' gagal"
++                    }
++
++                    val fullLog = logText + effectNote
++                    allToolLogs.add(fullLog)
++                    stepHistory.add(fullLog)
+ 
+                     repository.logTimeline(
+                         source = trigger.name,
+                         summary = call.toolName,
+-                        detail = logText,
+-                        status = if (result is ToolExecutionResult.Success) "OK" else "WARN"
++                        detail = fullLog,
++                        status = if (result is ToolExecutionResult.Success && stopBatchReason == null) "OK" else "WARN"
+                     )
++
++                    if (stopBatchReason != null && hasMoreCalls) {
++                        val skipped = decision.toolCalls.size - callIndex - 1
++                        val stopLog = "[SISA $skipped AKSI DI LANGKAH INI DIHENTIKAN: $stopBatchReason. " +
++                            "Baca kondisi layar terbaru lalu rencanakan ulang.]"
++                        allToolLogs.add(stopLog)
++                        stepHistory.add(stopLog)
++                        break
++                    }
+                 }
+ 
+                 lastStepHadFailure = stepHadFailure
+@@ -1661,11 +1759,23 @@ class AgentOrchestrator(
+                     "browser_search", "open_url", "tap_node",
+                     "tap_first_result", "scroll_and_tap"
+                 )
+-                val waitMs = if (decision.toolCalls.any { it.toolName in navTools }) 1000L else 550L
++                val isNavStep = decision.toolCalls.any { it.toolName in navTools }
++                val waitMs = if (isNavStep) 1000L else 550L
+ 
+                 val postRawSnapshot = if (executedAnyToolInStep && permissions.isAccessibilityEnabled() && usedScreenControlTool) {
+-                    delay(waitMs)
+-                    AndeeAccessibilityService.instance?.readScreenSnapshot() ?: rawScreenSnapshot
++                    val svc = AndeeAccessibilityService.instance
++                    if (svc != null) {
++                        // Tunggu layar diam (berbasis event Accessibility), bukan jeda tetap.
++                        svc.awaitUiIdle(
++                            minWaitMs = if (isNavStep) 250L else 200L,
++                            quietMs = 300L,
++                            maxWaitMs = if (isNavStep) 3000L else 1800L,
++                            expectChangeWithinMs = if (isNavStep) 1200L else 0L
++                        )
++                    } else {
++                        delay(waitMs)
++                    }
++                    svc?.readScreenSnapshot() ?: rawScreenSnapshot
+                 } else {
+                     rawScreenSnapshot
+                 }
+@@ -2237,8 +2347,32 @@ class AgentOrchestrator(
+         }
+     }
+ 
++    private fun toPortableCall(call: AgentToolCall): AgentToolCall {
++        val svc = AndeeAccessibilityService.instance ?: return call
++        val refArgKeys = setOf("query", "target", "from_query", "to_query")
++        var changed = false
++        val mapped = call.arguments.mapValues { (key, value) ->
++            if (key in refArgKeys) {
++                val portable = svc.portableQueryForRef(value) ?: value
++                if (portable != value) changed = true
++                portable
++            } else value
++        }.filterKeys { it !in setOf("index", "element", "element_index", "target_index", "from_index", "to_index") }
++        val indexArg = call.arguments["index"] ?: call.arguments["element"] ?: call.arguments["element_index"]
++        val withIndexResolved = if (indexArg != null && mapped["query"].isNullOrBlank()) {
++            val portable = svc.portableQueryForRef("#${indexArg.trim().removePrefix("#")}")
++            if (portable != null && !portable.startsWith("#")) {
++                changed = true
++                mapped + ("query" to portable)
++            } else mapped
++        } else mapped
++        return if (changed || withIndexResolved.size != call.arguments.size) call.copy(arguments = withIndexResolved) else call
++    }
++
+     private fun formatToolActionLabel(call: AgentToolCall): String {
+-        val target = call.arguments.values.firstOrNull()?.take(28).orEmpty()
++        val target = (AndeeAccessibilityService.instance?.describeElementRef(
++            call.arguments["query"] ?: call.arguments["index"]?.let { "#${it.trim().removePrefix("#")}" }
++        ) ?: call.arguments.values.firstOrNull())?.take(28).orEmpty()
+         return when (call.toolName) {
+             "play_youtube" -> "Memutar YouTube: $target"
+             "playstore_install" -> "Mengunduh di Play Store: $target"
+diff --git a/app/src/main/java/com/example/core/AppKnowledge.kt b/app/src/main/java/com/example/core/AppKnowledge.kt
+new file mode 100644
+index 0000000..48cfaba
+--- /dev/null
++++ b/app/src/main/java/com/example/core/AppKnowledge.kt
+@@ -0,0 +1,61 @@
++package com.example.core
++
++import android.content.res.AssetManager
++
++/**
++ * Pengetahuan per aplikasi — konsep `knowledge/apps/<app>/APP.md` dari Mika
++ * (github.com/wangzan101/mika, Apache-2.0), disederhanakan untuk A.S.U.
++ *
++ * File: `app/src/main/assets/knowledge/<nama>.md`. Baris pertama boleh berisi
++ * `packages: com.whatsapp, com.whatsapp.w4b` untuk menyebut package yang dicakup;
++ * tanpa baris itu, nama file dianggap nama package. Isi (Markdown biasa, tanpa kode)
++ * hanya disuntikkan ke prompt saat aplikasi itu sedang tampil, jadi prompt tetap pendek.
++ * Siapa pun bisa menambah aplikasi baru hanya dengan menulis file teks.
++ */
++object AppKnowledge {
++    private const val DIR = "knowledge"
++    private const val MAX_CHARS = 2500
++
++    @Volatile
++    private var index: Map<String, String>? = null // package → isi
++
++    fun blockFor(assets: AssetManager?, activePackage: String): String {
++        val text = forPackage(assets, activePackage) ?: return ""
++        return "\n\n=== PENGETAHUAN APLIKASI ($activePackage) ===\n$text"
++    }
++
++    fun forPackage(assets: AssetManager?, activePackage: String): String? {
++        val pkg = activePackage.trim()
++        if (pkg.isEmpty() || assets == null) return null
++        val map = index ?: load(assets).also { index = it }
++        return map[pkg]
++    }
++
++    private fun load(assets: AssetManager): Map<String, String> {
++        val files = runCatching { assets.list(DIR)?.toList() }.getOrNull().orEmpty()
++            .filter { it.endsWith(".md") }
++        val result = mutableMapOf<String, String>()
++        for (file in files) {
++            val raw = runCatching {
++                assets.open("$DIR/$file").bufferedReader(Charsets.UTF_8).use { it.readText() }
++            }.getOrNull() ?: continue
++            val (packages, body) = parse(file.removeSuffix(".md"), raw)
++            val trimmed = body.trim().take(MAX_CHARS)
++            if (trimmed.isEmpty()) continue
++            packages.forEach { result[it] = trimmed }
++        }
++        return result
++    }
++
++    /** Dipisah agar bisa dites tanpa Android. */
++    internal fun parse(fileStem: String, raw: String): Pair<List<String>, String> {
++        val lines = raw.lines()
++        val first = lines.firstOrNull()?.trim().orEmpty()
++        return if (first.startsWith("packages:", ignoreCase = true)) {
++            val pkgs = first.substringAfter(':').split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }
++            pkgs to lines.drop(1).joinToString("\n")
++        } else {
++            listOf(fileStem) to raw
++        }
++    }
++}
+diff --git a/app/src/main/java/com/example/core/SensitiveActionGuard.kt b/app/src/main/java/com/example/core/SensitiveActionGuard.kt
+index 521f824..25da364 100644
+--- a/app/src/main/java/com/example/core/SensitiveActionGuard.kt
++++ b/app/src/main/java/com/example/core/SensitiveActionGuard.kt
+@@ -33,6 +33,33 @@ object SensitiveActionGuard {
+         "konfirmasi pin", "authorize", "otorisasi"
+     )
+ 
++    private val elementRefRegex = Regex("""^(?:#\s*(\d{1,4})|\[(\d{1,4})\])$""")
++
++    private fun collectReferencedElementLines(call: AgentToolCall, screenSnapshot: String): List<String> {
++        if (screenSnapshot.isBlank()) return emptyList()
++        val numbers = mutableSetOf<Int>()
++        listOf("query", "target", "from_query", "to_query").forEach { key ->
++            val v = call.arguments[key]?.trim().orEmpty()
++            elementRefRegex.matchEntire(v)?.let { m ->
++                m.groupValues[1].ifEmpty { m.groupValues[2] }.toIntOrNull()?.let { numbers.add(it) }
++            }
++        }
++        listOf("index", "element", "element_index", "target_index", "from_index", "to_index").forEach { key ->
++            call.arguments[key]?.trim()?.removePrefix("#")?.removeSurrounding("[", "]")?.toIntOrNull()
++                ?.let { numbers.add(it) }
++        }
++        if (numbers.isEmpty()) return emptyList()
++        return screenSnapshot.lineSequence()
++            .map { it.trimStart() }
++            .filter { line -> numbers.any { n -> line.startsWith("- [$n] ") } }
++            .map { line ->
++                // Hanya ambil atribut teks agar kata seperti "id=format_toolbar" tidak memicu
++                // false positive kata kunci destruktif ("format").
++                Regex("""(?:text|desc|hint)="([^"]*)"""").findAll(line).joinToString(" ") { it.groupValues[1] }
++            }
++            .toList()
++    }
++
+     fun inspectToolCall(
+         call: AgentToolCall,
+         screenSnapshot: String,
+@@ -93,10 +120,18 @@ object SensitiveActionGuard {
+             return SensitiveActionAssessment(requiresConfirmation = false)
+         }
+ 
++        // Nomor elemen ("#12" / index="12") tidak mengandung kata kunci, jadi ambil baris
++        // elemen tersebut dari snapshot agar tombol "Bayar"/"Hapus akun" tetap tertangkap.
++        val referencedLines = collectReferencedElementLines(call, screenSnapshot)
++
+         val haystack = buildString {
+             append(targetArg.lowercase())
+             append(' ')
+             append(textArg.lowercase())
++            referencedLines.forEach { line ->
++                append(' ')
++                append(line.lowercase())
++            }
+         }.trim()
+ 
+         // For tap_xy, check if the screen around that area or active screen has clear payment/destructive buttons
+diff --git a/app/src/main/java/com/example/core/StepConditions.kt b/app/src/main/java/com/example/core/StepConditions.kt
+new file mode 100644
+index 0000000..2632ccc
+--- /dev/null
++++ b/app/src/main/java/com/example/core/StepConditions.kt
+@@ -0,0 +1,123 @@
++package com.example.core
++
++/**
++ * Syarat tunggu per aksi — konsep `do_steps` dari Mika (github.com/wangzan101/mika, Apache-2.0),
++ * ditulis ulang untuk A.S.U.
++ *
++ * AI boleh mengirim beberapa toolCalls dalam satu langkah. Setiap aksi boleh membawa syarat:
++ *  - `expect`      : teks yang harus MUNCUL di layar (boleh beberapa alternatif dipisah `|`)
++ *  - `expect_gone` : teks yang harus HILANG dari layar (mis. "Memuat", "Loading")
++ *  - `expect_app`  : aplikasi yang harus tampil (nama package atau potongannya, mis. "whatsapp")
++ *  - `wait_stable` : "true" → tunggu layar diam dulu
++ *  - `timeout_s`   : batas tunggu (default 8, maks 20 detik)
++ *
++ * Syarat dicek oleh KODE (polling Accessibility), bukan dengan bertanya ke AI "sudah selesai loading?".
++ * Bila tidak terpenuhi dalam batas waktu, sisa aksi di langkah itu dihentikan dan AI diberi tahu.
++ */
++data class StepCondition(
++    val expect: List<String> = emptyList(),
++    val expectGone: List<String> = emptyList(),
++    val expectApp: String? = null,
++    val waitStable: Boolean = false,
++    val timeoutMs: Long = StepConditions.DEFAULT_TIMEOUT_MS
++) {
++    val hasCheck: Boolean get() = expect.isNotEmpty() || expectGone.isNotEmpty() || expectApp != null
++
++    fun describe(): String = buildList {
++        if (expect.isNotEmpty()) add("expect=\"${expect.joinToString("|")}\"")
++        if (expectGone.isNotEmpty()) add("expect_gone=\"${expectGone.joinToString("|")}\"")
++        if (expectApp != null) add("expect_app=\"$expectApp\"")
++        if (waitStable) add("wait_stable")
++    }.joinToString(", ")
++}
++
++data class StepOutcome(
++    val met: Boolean,
++    val waitedMs: Long,
++    val detail: String
++)
++
++/** Cara membaca layar yang dibutuhkan pengecek syarat (diimplementasikan di AndeeAccessibilityService). */
++interface ScreenProbe {
++    /** True bila teks (tanpa beda huruf besar/kecil) terlihat di text/desc/hint elemen mana pun. */
++    fun containsText(query: String): Boolean
++    fun activePackage(): String
++    suspend fun awaitStable(maxWaitMs: Long)
++    suspend fun pause(ms: Long)
++}
++
++object StepConditions {
++    const val DEFAULT_TIMEOUT_MS = 8_000L
++    const val MAX_TIMEOUT_MS = 20_000L
++    private const val POLL_MS = 200L
++
++    val CONDITION_KEYS = setOf("expect", "expect_gone", "expect_app", "wait_stable", "timeout_s")
++
++    /** null bila aksi tidak membawa syarat apa pun. */
++    fun parse(args: Map<String, String>): StepCondition? {
++        if (CONDITION_KEYS.none { !args[it].isNullOrBlank() }) return null
++        fun alternatives(key: String): List<String> =
++            args[key].orEmpty().split('|').map { it.trim() }.filter { it.isNotEmpty() }
++        val waitStable = args["wait_stable"]?.trim()?.lowercase() in setOf("true", "1", "ya", "yes")
++        val timeoutMs = args["timeout_s"]?.trim()?.replace(',', '.')?.toDoubleOrNull()
++            ?.let { (it * 1000).toLong() }
++            ?.coerceIn(500L, MAX_TIMEOUT_MS)
++            ?: DEFAULT_TIMEOUT_MS
++        val cond = StepCondition(
++            expect = alternatives("expect"),
++            expectGone = alternatives("expect_gone"),
++            expectApp = args["expect_app"]?.trim()?.takeIf { it.isNotEmpty() },
++            waitStable = waitStable,
++            timeoutMs = timeoutMs
++        )
++        return cond.takeIf { it.hasCheck || it.waitStable }
++    }
++
++    /** Buang argumen syarat sebelum aksi dijalankan / dibandingkan (redundansi, skill). */
++    fun strip(call: AgentToolCall): AgentToolCall {
++        if (call.arguments.keys.none { it in CONDITION_KEYS }) return call
++        return call.copy(arguments = call.arguments.filterKeys { it !in CONDITION_KEYS })
++    }
++
++    /** "whatsapp" cocok dengan "com.whatsapp"; "com.whatsapp" cocok persis. */
++    fun packageMatches(active: String, expected: String): Boolean {
++        val a = active.trim().lowercase()
++        val e = expected.trim().lowercase()
++        if (a.isEmpty() || e.isEmpty()) return false
++        return a == e || a.contains(e) || a.split('.').any { it == e }
++    }
++
++    /** Daftar syarat yang BELUM terpenuhi pada kondisi layar saat ini (kosong = terpenuhi). */
++    fun unmet(cond: StepCondition, probe: ScreenProbe): List<String> = buildList {
++        if (cond.expect.isNotEmpty() && cond.expect.none { probe.containsText(it) }) {
++            add("teks \"${cond.expect.joinToString("\" / \"")}\" belum muncul")
++        }
++        cond.expectGone.filter { probe.containsText(it) }.forEach { add("teks \"$it\" masih ada") }
++        if (cond.expectApp != null && !packageMatches(probe.activePackage(), cond.expectApp)) {
++            add("aplikasi aktif ${probe.activePackage().ifBlank { "?" }}, bukan ${cond.expectApp}")
++        }
++    }
++
++    suspend fun await(
++        cond: StepCondition,
++        probe: ScreenProbe,
++        clock: () -> Long = { System.currentTimeMillis() }
++    ): StepOutcome {
++        val start = clock()
++        if (cond.waitStable) probe.awaitStable(cond.timeoutMs)
++        if (!cond.hasCheck) {
++            return StepOutcome(met = true, waitedMs = clock() - start, detail = "layar sudah diam")
++        }
++        var missing = unmet(cond, probe)
++        while (missing.isNotEmpty() && clock() - start < cond.timeoutMs) {
++            probe.pause(POLL_MS)
++            missing = unmet(cond, probe)
++        }
++        val waited = clock() - start
++        return if (missing.isEmpty()) {
++            StepOutcome(true, waited, "syarat terpenuhi (${cond.describe()})")
++        } else {
++            StepOutcome(false, waited, missing.joinToString("; "))
++        }
++    }
++}
+diff --git a/app/src/main/java/com/example/core/ToolSchemas.kt b/app/src/main/java/com/example/core/ToolSchemas.kt
+index bd8b4d4..4fcf1a7 100644
+--- a/app/src/main/java/com/example/core/ToolSchemas.kt
++++ b/app/src/main/java/com/example/core/ToolSchemas.kt
+@@ -20,8 +20,8 @@ object ToolSchemas {
+         ),
+         ToolSpec(
+             name = "tap_node",
+-            description = "Mengetuk elemen UI berdasarkan teks, deskripsi konten, atau viewId.",
+-            parameters = mapOf("query" to "Teks atau ID target di layar")
++            description = "Mengetuk elemen UI. UTAMAKAN nomor elemen dari snapshot layar: query=\"#12\" (paling akurat). Teks/desc/viewId hanya bila nomor tidak tersedia.",
++            parameters = mapOf("query" to "Nomor elemen \"#12\" (disarankan) atau teks/ID target di layar")
+         ),
+         ToolSpec(
+             name = "tap_xy",
+@@ -31,7 +31,7 @@ object ToolSchemas {
+         ToolSpec(
+             name = "long_press",
+             description = "Menahan sentuhan (long press) pada elemen UI atau koordinat x, y.",
+-            parameters = mapOf("query" to "Teks/ID elemen target (opsional)", "x" to "Koordinat X (opsional)", "y" to "Koordinat Y (opsional)")
++            parameters = mapOf("query" to "Nomor elemen \"#12\" atau teks/ID elemen target (opsional)", "x" to "Koordinat X (opsional)", "y" to "Koordinat Y (opsional)")
+         ),
+         ToolSpec(
+             name = "drag_drop",
+@@ -41,7 +41,7 @@ object ToolSchemas {
+         ToolSpec(
+             name = "drag_node",
+             description = "Menyeret elemen UI dari satu teks/node ke node tujuan lain di layar.",
+-            parameters = mapOf("from_query" to "Teks/ID elemen yang diseret", "to_query" to "Teks/ID elemen atau area tujuan")
++            parameters = mapOf("from_query" to "Nomor \"#n\" atau teks/ID elemen yang diseret", "to_query" to "Nomor \"#n\" atau teks/ID elemen/area tujuan")
+         ),
+         ToolSpec(
+             name = "swipe",
+@@ -51,7 +51,7 @@ object ToolSchemas {
+         ToolSpec(
+             name = "type_text",
+             description = "Menulis/mengetik teks secara otomatis ke kolom input (mendukung tempel otomatis dan kirim/Enter).",
+-            parameters = mapOf("text" to "Teks untuk ditulis", "target" to "Label/hint kolom target (opsional)", "submit" to "true jika ingin otomatis menekan Kirim/Enter")
++            parameters = mapOf("text" to "Teks untuk ditulis", "target" to "Nomor kolom \"#n\" (disarankan) atau label/hint kolom target (opsional)", "submit" to "true jika ingin otomatis menekan Kirim/Enter")
+         ),
+         ToolSpec(
+             name = "fill_secret",
+@@ -103,6 +103,11 @@ object ToolSchemas {
+             description = "Membuka dan membaca isi teks halaman web dari URL untuk dirangkum.",
+             parameters = mapOf("url" to "URL halaman web http/https")
+         ),
++        ToolSpec(
++            name = "switch_screen",
++            description = "Memindah tempat kerja agen. background = layar virtual tak terlihat (pengguna tetap bebas memakai HP; mulai kosong, buka aplikasi dengan open_app/open_url); main = kembali ke layar utama (layar latar tetap hidup); close = tutup layar latar beserta aplikasinya.",
++            parameters = mapOf("target" to "background | main | close")
++        ),
+         ToolSpec(
+             name = "open_url",
+             description = "Membuka tautan URL langsung di browser perangkat pengguna.",
+@@ -133,7 +138,7 @@ object ToolSchemas {
+             name = "scroll_and_tap",
+             description = "Menggulir layar otomatis hingga menemukan elemen target lalu mengetuknya.",
+             parameters = mapOf(
+-                "query" to "Teks atau label elemen yang dicari",
++                "query" to "Teks atau label elemen yang dicari (elemen di luar layar belum punya nomor, jadi pakai teks)",
+                 "direction" to "Arah gulir: down | up | left | right (default down)"
+             )
+         ),
+diff --git a/app/src/main/java/com/example/data/SettingsRepository.kt b/app/src/main/java/com/example/data/SettingsRepository.kt
+index 43c2b4f..9c5aea8 100644
+--- a/app/src/main/java/com/example/data/SettingsRepository.kt
++++ b/app/src/main/java/com/example/data/SettingsRepository.kt
+@@ -62,6 +62,7 @@ data class AndeeSettings(
+     val followSystemSilentProfile: Boolean = true,
+     val executionSafetyMode: ExecutionSafetyMode = ExecutionSafetyMode.ASK_MODE,
+     val visionPerceptionEnabled: Boolean = true,
++    val backgroundScreenEnabled: Boolean = false,
+     val autoLearnSkills: Boolean = true,
+     val mcpServerEnabled: Boolean = false,
+     val mcpServerPort: Int = 8765,
+@@ -111,6 +112,7 @@ class SettingsRepository(private val context: Context) {
+         val FOLLOW_SYSTEM_SILENT_PROFILE = booleanPreferencesKey("follow_system_silent_profile")
+         val EXECUTION_SAFETY_MODE = stringPreferencesKey("execution_safety_mode")
+         val VISION_PERCEPTION_ENABLED = booleanPreferencesKey("vision_perception_enabled")
++        val BACKGROUND_SCREEN_ENABLED = booleanPreferencesKey("background_screen_enabled")
+         val AUTO_LEARN_SKILLS = booleanPreferencesKey("auto_learn_skills")
+         val MCP_SERVER_ENABLED = booleanPreferencesKey("mcp_server_enabled")
+         val MCP_SERVER_PORT = intPreferencesKey("mcp_server_port")
+@@ -174,6 +176,7 @@ class SettingsRepository(private val context: Context) {
+             followSystemSilentProfile = prefs[Keys.FOLLOW_SYSTEM_SILENT_PROFILE] ?: true,
+             executionSafetyMode = ExecutionSafetyMode.fromString(prefs[Keys.EXECUTION_SAFETY_MODE]),
+             visionPerceptionEnabled = prefs[Keys.VISION_PERCEPTION_ENABLED] ?: true,
++            backgroundScreenEnabled = prefs[Keys.BACKGROUND_SCREEN_ENABLED] ?: false,
+             autoLearnSkills = prefs[Keys.AUTO_LEARN_SKILLS] ?: true,
+             mcpServerEnabled = prefs[Keys.MCP_SERVER_ENABLED] ?: false,
+             mcpServerPort = (prefs[Keys.MCP_SERVER_PORT] ?: 8765).coerceIn(1024, 65535),
+@@ -498,6 +501,10 @@ class SettingsRepository(private val context: Context) {
+         context.andeeDataStore.edit { it[Keys.VISION_PERCEPTION_ENABLED] = enabled }
+     }
+ 
++    suspend fun setBackgroundScreenEnabled(enabled: Boolean) {
++        context.andeeDataStore.edit { it[Keys.BACKGROUND_SCREEN_ENABLED] = enabled }
++    }
++
+     suspend fun setAutoLearnSkills(enabled: Boolean) {
+         context.andeeDataStore.edit { it[Keys.AUTO_LEARN_SKILLS] = enabled }
+     }
+diff --git a/app/src/main/java/com/example/device/AndeeAccessibilityService.kt b/app/src/main/java/com/example/device/AndeeAccessibilityService.kt
+index 4f1e6cd..9ee8ce0 100644
+--- a/app/src/main/java/com/example/device/AndeeAccessibilityService.kt
++++ b/app/src/main/java/com/example/device/AndeeAccessibilityService.kt
+@@ -18,6 +18,9 @@ import android.os.Build
+ import android.os.Bundle
+ import android.os.Handler
+ import android.os.Looper
++import android.os.SystemClock
++import com.example.core.ScreenProbe
++import com.example.device.vscreen.VirtualScreenManager
+ import android.speech.RecognitionListener
+ import android.speech.RecognizerIntent
+ import android.speech.SpeechRecognizer
+@@ -84,6 +87,8 @@ class AndeeAccessibilityService : AccessibilityService(),
+         private val _isConnected = MutableStateFlow(false)
+         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+ 
++        private val ELEMENT_REF_REGEX = Regex("""^(?:#\s*(\d{1,4})|\[(\d{1,4})\])$""")
++
+         private val _lastActivePackage = MutableStateFlow("")
+         val lastActivePackage: StateFlow<String> = _lastActivePackage.asStateFlow()
+ 
+@@ -125,6 +130,25 @@ class AndeeAccessibilityService : AccessibilityService(),
+     private var lastLearningSessionStartedAt = 0L
+     private val lastScrollMetrics = HashMap<String, Triple<Int, Int, Int>>() // key -> (scrollX, scrollY, fromIndex)
+ 
++    /**
++     * Elemen bernomor dari snapshot terakhir yang DILIHAT AI (publishIndex = true).
++     * AI mengetuk dengan query "#12" sehingga target pasti, bukan tebakan teks.
++     */
++    private data class IndexedElement(
++        val node: AccessibilityNodeInfo,
++        val bounds: Rect,
++        val signature: String,
++        val label: String,
++        val portableQuery: String
++    )
++
++    @Volatile
++    private var indexedElements: Map<Int, IndexedElement> = emptyMap()
++
++    /** Waktu (uptime) event perubahan UI terakhir dari aplikasi lain, untuk deteksi layar diam. */
++    @Volatile
++    private var lastUiChangeEventAt: Long = 0L
++
+     override fun onCreate() {
+         super.onCreate()
+         savedStateController.performRestore(null)
+@@ -167,6 +191,16 @@ class AndeeAccessibilityService : AccessibilityService(),
+             _lastActivePackage.value = pkg
+         }
+ 
++        // Catat perubahan UI dari aplikasi lain (overlay/orb milik A.S.U diabaikan agar animasinya
++        // tidak membuat layar dianggap "belum diam").
++        if (pkg != packageName && eventBelongsToTargetScreen(event)) {
++            when (event.eventType) {
++                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
++                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
++                AccessibilityEvent.TYPE_VIEW_SCROLLED -> lastUiChangeEventAt = SystemClock.uptimeMillis()
++            }
++        }
++
+         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+             val now = System.currentTimeMillis()
+             if (now - lastOrbWatchdogCheckAt > 8_000L) {
+@@ -858,17 +892,192 @@ class AndeeAccessibilityService : AccessibilityService(),
+         return fallbackTopUrl
+     }
+ 
+-    fun readScreenSnapshot(maxNodes: Int = 90): String {
++    /**
++     * Membaca struktur layar. Setiap elemen diberi nomor `[n]`.
++     * @param publishIndex true bila snapshot ini yang akan dilihat AI; nomor elemennya disimpan
++     *   sehingga tool bisa memakai query "#n". Snapshot internal (deteksi selesai, helper) memakai false
++     *   agar tidak menimpa nomor yang sedang dirujuk AI.
++     */
++    fun readScreenSnapshot(maxNodes: Int = 90, publishIndex: Boolean = false): String {
+         val root = activeOrFallbackRoot()
+-            ?: return "Tidak ada jendela aktif yang terbaca."
++            ?: return if (backgroundDisplayId() >= 0) {
++                "[LAYAR LATAR BELAKANG #${backgroundDisplayId()}] Layar latar masih kosong. Pakai open_app atau open_url untuk membuka aplikasi di sini."
++            } else {
++                "Tidak ada jendela aktif yang terbaca."
++            }
+         val activePkg = root.packageName?.toString() ?: _lastActivePackage.value
+         val metrics = resources.displayMetrics
+         val lines = mutableListOf<String>()
++        val bgId = backgroundDisplayId()
++        if (bgId >= 0) {
++            lines.add("[LAYAR LATAR BELAKANG #$bgId] Pengguna tidak melihat layar ini; layar utama tetap dipakai pengguna.")
++        }
+         lines.add("Package aktif: $activePkg | Layar: ${metrics.widthPixels}x${metrics.heightPixels} px")
+-        traverseNodes(root, lines, maxNodes, depth = 0)
++        val collected = mutableListOf<IndexedElement>()
++        traverseNodes(root, lines, collected, maxNodes, depth = 0)
++        if (publishIndex) {
++            indexedElements = collected.withIndex().associate { (i, el) -> (i + 1) to el }
++        }
+         return lines.joinToString("\n")
+     }
+ 
++    /**
++     * Menunggu sampai layar "diam": tidak ada event perubahan UI selama [quietMs].
++     * Menggantikan jeda tetap (550/1000 ms) — lebih cepat bila aplikasi cepat, dan tidak membaca
++     * layar setengah-jadi bila aplikasi lambat. Mengembalikan lama menunggu (ms).
++     */
++    suspend fun awaitUiIdle(
++        minWaitMs: Long = 200L,
++        quietMs: Long = 300L,
++        maxWaitMs: Long = 2500L,
++        expectChangeWithinMs: Long = 0L
++    ): Long {
++        val start = SystemClock.uptimeMillis()
++        delay(minWaitMs.coerceAtLeast(0L))
++        while (true) {
++            val now = SystemClock.uptimeMillis()
++            if (now - start >= maxWaitMs) break
++            val sawChangeSinceStart = lastUiChangeEventAt >= start
++            // Untuk aksi navigasi (buka app/URL), aplikasi bisa lambat mulai merespons:
++            // tunggu sampai ada perubahan pertama (maks. expectChangeWithinMs) sebelum menilai "diam".
++            if (!sawChangeSinceStart && now - start < expectChangeWithinMs) {
++                delay(50L)
++                continue
++            }
++            if (now - lastUiChangeEventAt >= quietMs) break
++            delay(50L)
++        }
++        return SystemClock.uptimeMillis() - start
++    }
++
++    /** Penanda waktu sebelum aksi; dipakai [uiChangedSince] untuk laporan efek aksi. */
++    fun uiChangeMarker(): Long = SystemClock.uptimeMillis()
++
++    /** True bila ada event perubahan UI (dari aplikasi lain) sejak [marker]. */
++    fun uiChangedSince(marker: Long): Boolean = lastUiChangeEventAt >= marker
++
++    /**
++     * Hasil baca ulang `type_text` terakhir: true = isi kolom cocok, false = tidak cocok,
++     * null = tidak bisa dicek (kolom sandi / gagal dibaca).
++     */
++    @Volatile
++    var lastTypedReadback: Boolean? = null
++        private set
++
++    /** Cari teks di SELURUH elemen yang terlihat (tidak dibatasi 90 node seperti snapshot). */
++    fun screenContainsText(query: String): Boolean {
++        val q = query.trim().lowercase()
++        if (q.isEmpty()) return false
++        var visited = 0
++        for (root in candidateRoots()) {
++            val queue = ArrayDeque<AccessibilityNodeInfo>()
++            queue.add(root)
++            while (queue.isNotEmpty() && visited < 2500) {
++                val n = queue.removeFirst()
++                visited++
++                if (n.isVisibleToUser) {
++                    val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) n.hintText else null
++                    if (listOf(n.text, n.contentDescription, hint).any { it?.toString()?.lowercase()?.contains(q) == true }) {
++                        return true
++                    }
++                }
++                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
++            }
++        }
++        return false
++    }
++
++    fun currentActivePackage(): String {
++        val fromRoot = activeOrFallbackRoot()?.packageName?.toString()?.takeIf { it.isNotBlank() }
++        // Di layar latar, jangan memakai paket terakhir dari layar utama sebagai cadangan.
++        return fromRoot ?: if (backgroundDisplayId() >= 0) "" else _lastActivePackage.value
++    }
++
++    /** Adaptor untuk [StepConditions] (syarat expect / expect_gone / expect_app / wait_stable). */
++    val screenProbe: ScreenProbe = object : ScreenProbe {
++        override fun containsText(query: String): Boolean = screenContainsText(query)
++        override fun activePackage(): String = currentActivePackage()
++        override suspend fun awaitStable(maxWaitMs: Long) {
++            awaitUiIdle(minWaitMs = 200L, quietMs = 400L, maxWaitMs = maxWaitMs)
++        }
++        override suspend fun pause(ms: Long) = delay(ms)
++    }
++
++    /** Deskripsi singkat elemen bernomor, mis. `#12 Button "Kirim"`, atau null bila nomor tidak dikenal. */
++    fun describeElementRef(query: String?): String? {
++        val idx = parseElementRef(query) ?: return null
++        val el = indexedElements[idx] ?: return null
++        return "#$idx ${el.label}"
++    }
++
++    /**
++     * Mengubah "#12" menjadi teks/ID elemennya (untuk Skill yang direkam, karena nomor elemen
++     * hanya berlaku pada satu snapshot). Query yang bukan nomor dikembalikan apa adanya.
++     */
++    fun portableQueryForRef(query: String?): String? {
++        val idx = parseElementRef(query) ?: return query
++        return indexedElements[idx]?.portableQuery?.takeIf { it.isNotBlank() } ?: query
++    }
++
++    private fun nodeSignature(node: AccessibilityNodeInfo): String {
++        // Isi kolom input berubah saat diketik, jadi untuk kolom edit pakai hint, bukan teks.
++        val text = if (node.isEditable) {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString()?.trim().orEmpty().take(45) else ""
++        } else {
++            node.text?.toString()?.trim().orEmpty().take(65)
++        }
++        val desc = node.contentDescription?.toString()?.trim().orEmpty().take(55)
++        val viewId = node.viewIdResourceName?.substringAfterLast('/')?.trim().orEmpty()
++        val cls = node.className?.toString()?.substringAfterLast('.')?.trim().orEmpty()
++        return "$cls|$text|$desc|$viewId".lowercase()
++    }
++
++    /**
++     * Mencari ulang node untuk nomor elemen. Node lama dipakai bila masih valid (refresh berhasil,
++     * terlihat, dan tanda pengenalnya sama). Bila tidak, dicari node dengan tanda pengenal yang sama
++     * yang posisinya paling dekat (mis. setelah layar sedikit bergeser). Bila tidak ada, null —
++     * TIDAK menebak elemen lain, agar AI membaca layar ulang.
++     */
++    private fun resolveIndexedNode(idx: Int): AccessibilityNodeInfo? {
++        val el = indexedElements[idx] ?: return null
++        val node = el.node
++        val stillValid = runCatching {
++            node.refresh() && node.isVisibleToUser && nodeSignature(node) == el.signature
++        }.getOrDefault(false)
++        if (stillValid) return node
++
++        // Cari pengganti hanya di jendela yang sama: bila sudah pindah ke layar/Activity lain,
++        // jangan mengetuk elemen "mirip" di layar baru.
++        val originalWindowId = runCatching { node.windowId }.getOrDefault(-1)
++        var best: AccessibilityNodeInfo? = null
++        var bestDist = Long.MAX_VALUE
++        val rect = Rect()
++        for (root in candidateRoots()) {
++            val queue = ArrayDeque<AccessibilityNodeInfo>()
++            queue.add(root)
++            while (queue.isNotEmpty()) {
++                val n = queue.removeFirst()
++                if (n.isVisibleToUser &&
++                    (originalWindowId == -1 || n.windowId == originalWindowId) &&
++                    nodeSignature(n) == el.signature
++                ) {
++                    n.getBoundsInScreen(rect)
++                    val dx = (rect.centerX() - el.bounds.centerX()).toLong()
++                    val dy = (rect.centerY() - el.bounds.centerY()).toLong()
++                    val dist = dx * dx + dy * dy
++                    if (dist < bestDist) {
++                        bestDist = dist
++                        best = n
++                    }
++                }
++                for (i in 0 until n.childCount) {
++                    n.getChild(i)?.let { queue.add(it) }
++                }
++            }
++        }
++        return best
++    }
++
+     private fun findFallbackAppRoot(): AccessibilityNodeInfo? {
+         return windows
+             .firstOrNull { win ->
+@@ -881,6 +1090,7 @@ class AndeeAccessibilityService : AccessibilityService(),
+ 
+     suspend fun captureScreenBitmap(): Bitmap? {
+         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
++        if (backgroundDisplayId() >= 0) return VirtualScreenManager.captureBitmap(maxDimensionPx = 2160)
+         return suspendCancellableCoroutine { cont ->
+             takeScreenshot(
+                 Display.DEFAULT_DISPLAY,
+@@ -926,6 +1136,7 @@ class AndeeAccessibilityService : AccessibilityService(),
+     private fun traverseNodes(
+         node: AccessibilityNodeInfo?,
+         out: MutableList<String>,
++        collected: MutableList<IndexedElement>,
+         maxNodes: Int,
+         depth: Int
+     ) {
+@@ -968,7 +1179,23 @@ class AndeeAccessibilityService : AccessibilityService(),
+             )
+             val isSponsored = skipPriority == 0 &&
+                 ScreenAdDetector.containsSponsoredIndicator("$text $desc $hint", viewId)
++            val elementNumber = collected.size + 1
++            val shortLabel = buildString {
++                if (shortClass.isNotEmpty()) append(shortClass)
++                val main = text.ifEmpty { desc.ifEmpty { hint.ifEmpty { viewId } } }
++                if (main.isNotEmpty()) append(" \"${main.take(40)}\"")
++            }.trim()
++            collected.add(
++                IndexedElement(
++                    node = node,
++                    bounds = Rect(rect),
++                    signature = nodeSignature(node),
++                    label = shortLabel,
++                    portableQuery = text.ifEmpty { desc.ifEmpty { hint.ifEmpty { viewId } } }.take(65)
++                )
++            )
+             val label = buildString {
++                append("[$elementNumber] ")
+                 if (skipPriority >= 80 && (node.isClickable || node.parent?.isClickable == true)) {
+                     append("[TOMBOL_LEWATI_IKLAN] ")
+                 } else if (isSponsored) {
+@@ -987,11 +1214,16 @@ class AndeeAccessibilityService : AccessibilityService(),
+ 
+         for (i in 0 until node.childCount) {
+             if (out.size >= maxNodes) break
+-            traverseNodes(node.getChild(i), out, maxNodes, depth + 1)
++            traverseNodes(node.getChild(i), out, collected, maxNodes, depth + 1)
+         }
+     }
+ 
+-    suspend fun tapAt(x: Float, y: Float): Boolean = suspendCancellableCoroutine { cont ->
++    suspend fun tapAt(x: Float, y: Float): Boolean {
++        if (backgroundDisplayId() >= 0) return VirtualScreenManager.tap(x, y)
++        return tapAtMainDisplay(x, y)
++    }
++
++    private suspend fun tapAtMainDisplay(x: Float, y: Float): Boolean = suspendCancellableCoroutine { cont ->
+         val path = Path().apply { moveTo(x, y) }
+         val gesture = GestureDescription.Builder()
+             .addStroke(GestureDescription.StrokeDescription(path, 0L, 90L))
+@@ -1029,7 +1261,12 @@ class AndeeAccessibilityService : AccessibilityService(),
+         return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+     }
+ 
+-    suspend fun longPressAt(x: Float, y: Float, durationMs: Long = 650L): Boolean =
++    suspend fun longPressAt(x: Float, y: Float, durationMs: Long = 650L): Boolean {
++        if (backgroundDisplayId() >= 0) return VirtualScreenManager.longPress(x, y, durationMs)
++        return longPressAtMainDisplay(x, y, durationMs)
++    }
++
++    private suspend fun longPressAtMainDisplay(x: Float, y: Float, durationMs: Long): Boolean =
+         suspendCancellableCoroutine { cont ->
+             val path = Path().apply { moveTo(x, y) }
+             val gesture = GestureDescription.Builder()
+@@ -1074,6 +1311,19 @@ class AndeeAccessibilityService : AccessibilityService(),
+         endX: Float,
+         endY: Float,
+         durationMs: Long = 320L
++    ): Boolean {
++        if (backgroundDisplayId() >= 0) {
++            return VirtualScreenManager.swipe(startX, startY, endX, endY, durationMs)
++        }
++        return swipeMainDisplay(startX, startY, endX, endY, durationMs)
++    }
++
++    private suspend fun swipeMainDisplay(
++        startX: Float,
++        startY: Float,
++        endX: Float,
++        endY: Float,
++        durationMs: Long
+     ): Boolean = suspendCancellableCoroutine { cont ->
+         val path = Path().apply {
+             moveTo(startX, startY)
+@@ -1104,6 +1354,20 @@ class AndeeAccessibilityService : AccessibilityService(),
+         endX: Float,
+         endY: Float,
+         durationMs: Long = 650L
++    ): Boolean {
++        if (backgroundDisplayId() >= 0) {
++            // Perkiraan: geser lambat (layanan shell belum punya gerakan "tahan lalu seret").
++            return VirtualScreenManager.swipe(startX, startY, endX, endY, durationMs.coerceIn(250L, 2000L) + 600L)
++        }
++        return dragDropMainDisplay(startX, startY, endX, endY, durationMs)
++    }
++
++    private suspend fun dragDropMainDisplay(
++        startX: Float,
++        startY: Float,
++        endX: Float,
++        endY: Float,
++        durationMs: Long
+     ): Boolean = suspendCancellableCoroutine { cont ->
+         val safeDragDuration = durationMs.coerceIn(250L, 2000L)
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+@@ -1211,6 +1475,15 @@ class AndeeAccessibilityService : AccessibilityService(),
+             }
+         }
+ 
++        // Baca ulang isi kolom (konsep ActionEffect Mika): pastikan teks benar-benar masuk.
++        lastTypedReadback = if (written && !targetNode.isPassword) {
++            runCatching {
++                targetNode.refresh()
++                fun norm(s: String) = s.lowercase().replace(Regex("\\s+"), " ").trim()
++                norm(targetNode.text?.toString().orEmpty()).contains(norm(text).take(60))
++            }.getOrNull()
++        } else null
++
+         if (written && submit) {
+             var submitted = false
+             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+@@ -1231,7 +1504,11 @@ class AndeeAccessibilityService : AccessibilityService(),
+         val roots = candidateRoots()
+         if (roots.isEmpty()) return false
+ 
+-        val targetedNode = if (!targetQuery.isNullOrBlank()) {
++        val refIdx = parseElementRef(targetQuery)
++        val targetedNode = if (refIdx != null) {
++            val node = resolveIndexedNode(refIdx) ?: return false
++            if (node.isEditable) node else findPasswordNode(node) ?: findFirstEditable(node) ?: return false
++        } else if (!targetQuery.isNullOrBlank()) {
+             roots.firstNotNullOfOrNull { root ->
+                 val match = findMatchingNode(root, targetQuery, preferClickableNonEditable = false)
+                 when {
+@@ -1457,7 +1734,66 @@ class AndeeAccessibilityService : AccessibilityService(),
+         return null
+     }
+ 
++    // ------------------------------------------------------------------ layar latar belakang
++
++    /** displayId layar latar bila kontrol sedang diarahkan ke sana; -1 = layar utama. */
++    fun backgroundDisplayId(): Int =
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) VirtualScreenManager.targetDisplayId() else -1
++
++    /** id jendela yang terakhir terlihat di layar latar (untuk menyaring event aksesibilitas). */
++    @Volatile
++    private var backgroundWindowIds: Set<Int> = emptySet()
++
++    private fun backgroundWindows(displayId: Int): List<AccessibilityWindowInfo> {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
++        val list = runCatching { windowsOnAllDisplays.get(displayId) }.getOrNull().orEmpty()
++        backgroundWindowIds = list.map { it.id }.toSet()
++        return list
++    }
++
++    /** Root jendela aplikasi di layar latar; jendela yang fokus/aktif didahulukan. */
++    private fun backgroundAppRoots(displayId: Int): List<AccessibilityNodeInfo> {
++        return backgroundWindows(displayId)
++            .filter {
++                it.type == AccessibilityWindowInfo.TYPE_APPLICATION ||
++                    it.type == AccessibilityWindowInfo.TYPE_SYSTEM
++            }
++            .sortedByDescending { (if (it.isFocused) 2 else 0) + (if (it.isActive) 1 else 0) }
++            .mapNotNull { it.root }
++            .filter { it.packageName?.toString() != packageName }
++    }
++
++    /**
++     * Saat kontrol ada di layar latar, hanya event dari jendela layar itu yang dihitung sebagai
++     * "perubahan UI", supaya aktivitas pengguna di layar utama tidak mengacaukan idle-wait dan cek efek.
++     */
++    private fun eventBelongsToTargetScreen(event: AccessibilityEvent): Boolean {
++        val bgId = backgroundDisplayId()
++        if (bgId < 0) return true
++        val windowId = event.windowId
++        if (windowId in backgroundWindowIds) return true
++        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
++            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
++        ) {
++            backgroundWindows(bgId)
++            return windowId in backgroundWindowIds
++        }
++        return false
++    }
++
++    /** Tombol kembali/navigasi untuk layar latar. Mengembalikan null bila aksi tidak berlaku di sana. */
++    suspend fun performBackgroundNavAction(action: String): Boolean? {
++        if (backgroundDisplayId() < 0) return null
++        return when (action.trim().lowercase()) {
++            "back" -> VirtualScreenManager.key(KeyEvent.KEYCODE_BACK)
++            "enter" -> VirtualScreenManager.key(KeyEvent.KEYCODE_ENTER)
++            else -> false
++        }
++    }
++
+     private fun activeOrFallbackRoot(): AccessibilityNodeInfo? {
++        val bgId = backgroundDisplayId()
++        if (bgId >= 0) return backgroundAppRoots(bgId).firstOrNull()
+         val active = rootInActiveWindow
+         if (active != null && active.packageName?.toString() != packageName) {
+             return active
+@@ -1466,6 +1802,8 @@ class AndeeAccessibilityService : AccessibilityService(),
+     }
+ 
+     private fun candidateRoots(): List<AccessibilityNodeInfo> {
++        val bgId = backgroundDisplayId()
++        if (bgId >= 0) return backgroundAppRoots(bgId)
+         val roots = mutableListOf<AccessibilityNodeInfo>()
+         rootInActiveWindow?.takeIf { it.packageName?.toString() != packageName }?.let { roots.add(it) }
+         windows.forEach { win ->
+@@ -1492,7 +1830,7 @@ class AndeeAccessibilityService : AccessibilityService(),
+         if (tapNode(query)) return true
+         repeat(maxScrolls.coerceIn(1, 6)) {
+             if (!scroll(direction)) return false
+-            delay(450L)
++            awaitUiIdle(minWaitMs = 150L, quietMs = 250L, maxWaitMs = 1200L)
+             if (tapNode(query)) return true
+         }
+         return false
+@@ -1672,6 +2010,8 @@ class AndeeAccessibilityService : AccessibilityService(),
+         preferClickableNonEditable: Boolean = true
+     ): AccessibilityNodeInfo? {
+         if (query.isBlank()) return null
++        // Rujukan nomor elemen ("#12") → node pasti dari snapshot; tidak jatuh ke pencarian teks.
++        parseElementRef(query)?.let { return resolveIndexedNode(it) }
+         for (root in candidateRoots()) {
+             val match = findMatchingNode(root, query, preferClickableNonEditable)
+             if (match != null) return match
+@@ -1680,6 +2020,10 @@ class AndeeAccessibilityService : AccessibilityService(),
+     }
+ 
+     private fun findEditableAcrossWindows(targetQuery: String?): AccessibilityNodeInfo? {
++        parseElementRef(targetQuery)?.let { idx ->
++            val node = resolveIndexedNode(idx) ?: return null
++            return if (node.isEditable) node else findFirstEditable(node)
++        }
+         for (root in candidateRoots()) {
+             if (!targetQuery.isNullOrBlank()) {
+                 val match = findMatchingNode(root, targetQuery, preferClickableNonEditable = false)
+@@ -1744,12 +2088,7 @@ class AndeeAccessibilityService : AccessibilityService(),
+                 } else ""
+                 val id = node.viewIdResourceName?.substringAfterLast('/')?.lowercase().orEmpty()
+ 
+-                val targetsAdControl = q.contains("skip") ||
+-                    q.contains("lewati") ||
+-                    q.contains("tutup") ||
+-                    q.contains("close") ||
+-                    q.contains("iklan") ||
+-                    q.contains("ad")
++                val targetsAdControl = queryTargetsAdControl(q)
+ 
+                 val matches = text.contains(q) || desc.contains(q) || hint.contains(q) || id.contains(q)
+                 if (matches) {
+@@ -1815,4 +2154,21 @@ class AndeeAccessibilityService : AccessibilityService(),
+         }
+         return null
+     }
++
++    /**
++     * True bila query memang menargetkan tombol iklan. Dicek per KATA utuh — versi lama memakai
++     * `contains("ad")` sehingga "Add", "Download", "Upload", "Ada" ikut dianggap tombol iklan.
++     */
++    private fun queryTargetsAdControl(q: String): Boolean {
++        val words = q.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }.toSet()
++        val adWords = setOf("skip", "lewati", "tutup", "close", "iklan", "ad", "ads")
++        return words.any { it in adWords }
++    }
++
++    /** "#12", "# 12", atau "[12]" → 12. Angka polos ("5") TIDAK dianggap nomor agar tetap bisa mengetuk teks "5". */
++    private fun parseElementRef(query: String?): Int? {
++        val q = query?.trim().orEmpty()
++        val m = ELEMENT_REF_REGEX.matchEntire(q) ?: return null
++        return (m.groupValues[1].ifEmpty { m.groupValues[2] }).toIntOrNull()?.takeIf { it > 0 }
++    }
+ }
+diff --git a/app/src/main/java/com/example/device/AppLauncherHelper.kt b/app/src/main/java/com/example/device/AppLauncherHelper.kt
+index 9dca55f..fa25704 100644
+--- a/app/src/main/java/com/example/device/AppLauncherHelper.kt
++++ b/app/src/main/java/com/example/device/AppLauncherHelper.kt
+@@ -68,18 +68,26 @@ object AppLauncherHelper {
+         "jam tangan" to listOf("wear", "watch")
+     )
+ 
+-    fun launchApp(context: Context, appNameOrPackage: String): AppLaunchResult {
+-        val rawQuery = appNameOrPackage.trim()
+-        val query = rawQuery.lowercase()
+-        if (query.isBlank()) {
+-            return AppLaunchResult(false, "Nama aplikasi kosong.")
+-        }
+-
++    /** Hasil pencocokan nama aplikasi ke activity launcher-nya. */
++    data class LauncherMatch(val component: ComponentName, val label: String)
++
++    /**
++     * Mencari activity launcher terbaik untuk [appNameOrPackage] tanpa membukanya.
++     * Dipakai juga oleh layar latar belakang (aplikasi dibuka dengan `am start --display`).
++     */
++    fun resolveLauncherComponent(context: Context, appNameOrPackage: String): LauncherMatch? {
++        val query = appNameOrPackage.trim().lowercase()
++        if (query.isBlank()) return null
+         val pm = context.packageManager
++        val (best, label) = findBestMatch(pm, queryLauncherApps(pm), query) ?: return null
++        return LauncherMatch(ComponentName(best.activityInfo.packageName, best.activityInfo.name), label)
++    }
++
++    private fun queryLauncherApps(pm: PackageManager): List<ResolveInfo> {
+         val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+             addCategory(Intent.CATEGORY_LAUNCHER)
+         }
+-        val apps: List<ResolveInfo> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+             pm.queryIntentActivities(
+                 mainIntent,
+                 PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+@@ -88,17 +96,20 @@ object AppLauncherHelper {
+             @Suppress("DEPRECATION")
+             pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+         }
++    }
+ 
+-        val searchTerms = buildList {
+-            add(query)
+-            val collapsed = query.replace(" ", "")
+-            if (collapsed != query) add(collapsed)
+-            aliasMap[query]?.let { addAll(it) }
+-            aliasMap.entries.forEach { (k, values) ->
+-                if (query.contains(k)) addAll(values)
+-            }
+-        }.distinct()
++    private fun searchTermsFor(query: String): List<String> = buildList {
++        add(query)
++        val collapsed = query.replace(" ", "")
++        if (collapsed != query) add(collapsed)
++        aliasMap[query]?.let { addAll(it) }
++        aliasMap.entries.forEach { (k, values) ->
++            if (query.contains(k)) addAll(values)
++        }
++    }.distinct()
+ 
++    private fun findBestMatch(pm: PackageManager, apps: List<ResolveInfo>, query: String): Pair<ResolveInfo, String>? {
++        val searchTerms = searchTermsFor(query)
+         var bestMatch: ResolveInfo? = null
+         var bestScore = 0
+         var bestLabel = ""
+@@ -133,6 +144,22 @@ object AppLauncherHelper {
+                 bestLabel = label.ifBlank { activityInfo.packageName }
+             }
+         }
++        return bestMatch?.let { it to bestLabel }
++    }
++
++    fun launchApp(context: Context, appNameOrPackage: String): AppLaunchResult {
++        val rawQuery = appNameOrPackage.trim()
++        val query = rawQuery.lowercase()
++        if (query.isBlank()) {
++            return AppLaunchResult(false, "Nama aplikasi kosong.")
++        }
++
++        val pm = context.packageManager
++        val apps = queryLauncherApps(pm)
++        val searchTerms = searchTermsFor(query)
++        val found = findBestMatch(pm, apps, query)
++        val bestMatch: ResolveInfo? = found?.first
++        val bestLabel = found?.second.orEmpty()
+ 
+         if (bestMatch != null) {
+             val pkg = bestMatch.activityInfo.packageName
+diff --git a/app/src/main/java/com/example/device/DeviceCommsController.kt b/app/src/main/java/com/example/device/DeviceCommsController.kt
+index 27f441c..f74fed3 100644
+--- a/app/src/main/java/com/example/device/DeviceCommsController.kt
++++ b/app/src/main/java/com/example/device/DeviceCommsController.kt
+@@ -10,6 +10,8 @@ import com.example.data.AndeeRepository
+ import com.example.data.AndeeSettings
+ import com.example.mcp.McpConfigCodec
+ import com.example.mcp.RemoteMcpClient
++import com.example.device.vscreen.VirtualScreenManager
++import java.net.URLEncoder
+ 
+ /**
+  * Mirrors kuafuai/andee's DeviceCommsController:
+@@ -33,18 +35,63 @@ class DeviceCommsController(
+     },
+     private val remoteMcpClient: RemoteMcpClient = RemoteMcpClient()
+ ) {
+-    suspend fun executeTool(call: AgentToolCall, trigger: TurnTrigger): ToolExecutionResult {
++    /**
++     * AI boleh merujuk elemen dengan nomor dari snapshot: `index="12"`, `query="#12"`, atau `[12]`.
++     * Argumen angka (`index`, `element`, `target_index`, `from_index`, `to_index`) diubah menjadi
++     * bentuk "#12" pada argumen teks yang dipakai tool, sehingga semua tool lama ikut mendukung.
++     */
++    private fun normalizeElementRefArgs(call: AgentToolCall): AgentToolCall {
++        val args = call.arguments
++        val refKeys = listOf("index", "element", "element_index", "target_index", "from_index", "to_index")
++        if (refKeys.none { !args[it].isNullOrBlank() }) return call
++        fun ref(key: String): String? = args[key]?.trim()?.removePrefix("#")?.removeSurrounding("[", "]")
++            ?.toIntOrNull()?.takeIf { it > 0 }?.let { "#$it" }
++
++        val updated = args.toMutableMap()
++        val mainRef = ref("index") ?: ref("element") ?: ref("element_index")
++        when (call.toolName) {
++            "tap_node", "long_press", "scroll_and_tap" ->
++                if (mainRef != null) updated["query"] = mainRef
++            "type_text", "fill_secret" -> {
++                val t = ref("target_index") ?: mainRef
++                if (t != null) updated["target"] = t
++            }
++            "drag_node" -> {
++                ref("from_index")?.let { updated["from_query"] = it }
++                ref("to_index")?.let { updated["to_query"] = it }
++            }
++        }
++        return call.copy(arguments = updated)
++    }
++
++    private fun isElementRef(query: String?): Boolean =
++        query?.trim()?.let { it.startsWith("#") || (it.startsWith("[") && it.endsWith("]")) } == true
++
++    private fun staleRefMessage(query: String): String =
++        "Elemen $query sudah tidak ada/berubah di layar (nomor elemen hanya berlaku untuk snapshot terakhir). " +
++            "Baca kondisi layar terbaru lalu pilih nomor yang baru."
++
++    suspend fun executeTool(rawCall: AgentToolCall, trigger: TurnTrigger): ToolExecutionResult {
++        val call = normalizeElementRefArgs(rawCall)
++        if (VirtualScreenManager.isRoutedToBackground()) {
++            executeOnBackgroundScreen(call)?.let { return it }
++        }
+         return when (call.toolName) {
++            "switch_screen" -> switchScreen(call)
++
+             "read_screen" -> ensureAccessibility { service ->
+-                ToolExecutionResult.Success(service.readScreenSnapshot())
++                ToolExecutionResult.Success(service.readScreenSnapshot(publishIndex = true))
+             }
+ 
+             "tap_node" -> ensureAccessibility { service ->
+                 val query = call.arguments["query"].orEmpty()
++                val described = service.describeElementRef(query) ?: "'$query'"
+                 if (query.isBlank()) {
+                     ToolExecutionResult.Failure("Parameter 'query' wajib diisi untuk tap_node.")
+                 } else if (service.tapNode(query)) {
+-                    ToolExecutionResult.Success("Berhasil mengetuk elemen '$query'.")
++                    ToolExecutionResult.Success("Berhasil mengetuk elemen $described.")
++                } else if (isElementRef(query)) {
++                    ToolExecutionResult.Failure(staleRefMessage(query))
+                 } else {
+                     ToolExecutionResult.Failure("Elemen '$query' tidak ditemukan di layar.")
+                 }
+@@ -68,8 +115,11 @@ class DeviceCommsController(
+                 val y = call.arguments["y"]?.toFloatOrNull()
+                 when {
+                     query.isNotBlank() -> {
++                        val described = service.describeElementRef(query) ?: "'$query'"
+                         if (service.longPressNode(query)) {
+-                            ToolExecutionResult.Success("Berhasil menahan sentuhan pada '$query'.")
++                            ToolExecutionResult.Success("Berhasil menahan sentuhan pada $described.")
++                        } else if (isElementRef(query)) {
++                            ToolExecutionResult.Failure(staleRefMessage(query))
+                         } else {
+                             ToolExecutionResult.Failure("Elemen '$query' tidak ditemukan untuk long press.")
+                         }
+@@ -144,7 +194,12 @@ class DeviceCommsController(
+                     ToolExecutionResult.Failure("Parameter 'text' tidak boleh kosong.")
+                 } else if (service.typeText(text, target, submit)) {
+                     val suffix = if (submit) " dan mengirim/Enter otomatis." else "."
+-                    ToolExecutionResult.Success("Berhasil menulis teks otomatis$suffix")
++                    val readback = when (service.lastTypedReadback) {
++                        true -> " Isi kolom sudah dicek: cocok."
++                        false -> " PERINGATAN: isi kolom setelah diketik TIDAK cocok dengan teks yang diminta — periksa layar sebelum mengirim."
++                        null -> ""
++                    }
++                    ToolExecutionResult.Success("Berhasil menulis teks otomatis$suffix$readback")
+                 } else {
+                     ToolExecutionResult.Failure("Tidak ada kolom input aktif yang ditemukan.")
+                 }
+@@ -417,8 +472,9 @@ class DeviceCommsController(
+ 
+             "wait_and_read" -> ensureAccessibility { service ->
+                 val secs = (call.arguments["seconds"]?.toDoubleOrNull() ?: 1.5).coerceIn(0.5, 5.0)
+-                kotlinx.coroutines.delay((secs * 1000).toLong())
+-                ToolExecutionResult.Success(service.readScreenSnapshot())
++                // Tunggu hingga layar diam (maksimal `seconds`), bukan selalu penuh.
++                service.awaitUiIdle(minWaitMs = 300L, quietMs = 400L, maxWaitMs = (secs * 1000).toLong())
++                ToolExecutionResult.Success(service.readScreenSnapshot(publishIndex = true))
+             }
+ 
+             "ask_user_confirmation" -> {
+@@ -674,6 +730,114 @@ class DeviceCommsController(
+         }
+     }
+ 
++    // ------------------------------------------------------------------ layar latar belakang
++
++    /** Tool switch_screen: target = background | main | close. */
++    private suspend fun switchScreen(call: AgentToolCall): ToolExecutionResult {
++        val target = (call.arguments["target"] ?: call.arguments["screen"] ?: call.arguments.values.firstOrNull() ?: "")
++            .trim().lowercase()
++        return when (target) {
++            "background", "latar", "latar_belakang", "virtual" -> {
++                if (!settingsProvider().backgroundScreenEnabled) {
++                    return ToolExecutionResult.Failure(
++                        "Layar latar belakang belum diizinkan. Minta pengguna menyalakan 'Layar Latar Belakang' di Pengaturan A.S.U."
++                    )
++                }
++                if (VirtualScreenManager.routeToBackgroundIfAlive()) {
++                    return ToolExecutionResult.Success(
++                        "Kontrol dipindah ke layar latar belakang #${VirtualScreenManager.targetDisplayId()} (aplikasi sebelumnya masih terbuka). Panggil read_screen."
++                    )
++                }
++                VirtualScreenManager.start(context).fold(
++                    onSuccess = { id ->
++                        ToolExecutionResult.Success(
++                            "Layar latar belakang #$id aktif dan masih kosong. Buka aplikasi dengan open_app atau open_url; pengguna tetap bisa memakai layar utama."
++                        )
++                    },
++                    onFailure = { ToolExecutionResult.Failure(it.message ?: "Gagal menyalakan layar latar belakang.") }
++                )
++            }
++            "main", "utama", "foreground" -> {
++                VirtualScreenManager.routeToMain()
++                ToolExecutionResult.Success("Kontrol kembali ke layar utama. Layar latar (bila ada) tetap hidup; switch_screen background untuk kembali.")
++            }
++            "close", "tutup", "off" -> {
++                VirtualScreenManager.stop()
++                ToolExecutionResult.Success("Layar latar belakang ditutup beserta aplikasinya. Kontrol di layar utama.")
++            }
++            else -> ToolExecutionResult.Failure("target harus background, main, atau close.")
++        }
++    }
++
++    /**
++     * Versi tool untuk layar latar belakang. Mengembalikan null bila tool berjalan seperti biasa
++     * (baca layar, ketuk node, ketik, geser — sudah dialihkan di AndeeAccessibilityService).
++     */
++    private suspend fun executeOnBackgroundScreen(call: AgentToolCall): ToolExecutionResult? {
++        val args = call.arguments
++        return when (call.toolName) {
++            "open_app" -> {
++                val appName = args["app_name"] ?: args["app"] ?: args["package"] ?: args["package_name"]
++                    ?: args["name"] ?: args["query"] ?: args["target"] ?: args.values.firstOrNull() ?: ""
++                val match = AppLauncherHelper.resolveLauncherComponent(context, appName)
++                    ?: return ToolExecutionResult.Failure("Aplikasi '$appName' tidak ditemukan.")
++                if (VirtualScreenManager.launchComponent(match.component)) {
++                    ToolExecutionResult.Success(
++                        "Membuka '${match.label}' (${match.component.packageName}) di layar latar belakang. Bila aplikasi ini sedang terbuka di layar utama, Android bisa memindahkannya ke sini."
++                    )
++                } else {
++                    ToolExecutionResult.Failure("Gagal membuka '${match.label}' di layar latar: ${VirtualScreenManager.lastError()}")
++                }
++            }
++            "open_url" -> openUrlOnBackground(args["url"] ?: args["link"] ?: args.values.firstOrNull() ?: "")
++            "browser_search" -> {
++                val query = (args["query"] ?: args["url"] ?: args["q"] ?: args.values.firstOrNull() ?: "").trim()
++                if (query.startsWith("http://", true) || query.startsWith("https://", true)) {
++                    openUrlOnBackground(query)
++                } else {
++                    openUrlOnBackground("https://www.google.com/search?q=" + URLEncoder.encode(query, "UTF-8"))
++                }
++            }
++            "play_youtube" -> {
++                val query = (args["query"] ?: args["song"] ?: args["title"] ?: args["video"] ?: args["q"]
++                    ?: args.values.firstOrNull() ?: "").trim()
++                val result = openUrlOnBackground(
++                    "https://www.youtube.com/results?search_query=" + URLEncoder.encode(query, "UTF-8")
++                )
++                if (result is ToolExecutionResult.Success) {
++                    ToolExecutionResult.Success("Hasil pencarian YouTube '$query' dibuka di layar latar. Ketuk video yang sesuai (read_screen dulu).")
++                } else result
++            }
++            "playstore_install" -> ToolExecutionResult.Failure(
++                "Di layar latar belakang, pakai open_url dengan https://play.google.com/store/apps/details?id=<paket> atau open_app Play Store lalu cari aplikasinya."
++            )
++            "global_action" -> {
++                val action = args["action"].orEmpty()
++                val service = AndeeAccessibilityService.instance
++                    ?: return null
++                when (service.performBackgroundNavAction(action)) {
++                    true -> ToolExecutionResult.Success("Tombol '$action' dikirim ke layar latar belakang.")
++                    false -> ToolExecutionResult.Failure(
++                        "Aksi '$action' tidak tersedia di layar latar belakang (hanya back). Pakai open_app untuk pindah aplikasi, atau switch_screen main untuk aksi sistem di layar utama."
++                    )
++                    null -> null
++                }
++            }
++            else -> null
++        }
++    }
++
++    private suspend fun openUrlOnBackground(rawUrl: String): ToolExecutionResult {
++        val trimmed = rawUrl.trim()
++        if (trimmed.isBlank()) return ToolExecutionResult.Failure("URL tujuan wajib diisi.")
++        val url = if (trimmed.contains("://")) trimmed else "https://$trimmed"
++        return if (VirtualScreenManager.openUrl(url)) {
++            ToolExecutionResult.Success("Membuka '$url' di layar latar belakang.")
++        } else {
++            ToolExecutionResult.Failure("Gagal membuka '$url' di layar latar: ${VirtualScreenManager.lastError()}")
++        }
++    }
++
+     private suspend inline fun ensureAccessibility(
+         block: suspend (AndeeAccessibilityService) -> ToolExecutionResult
+     ): ToolExecutionResult {
+diff --git a/app/src/main/java/com/example/device/vscreen/AsuShellUserService.kt b/app/src/main/java/com/example/device/vscreen/AsuShellUserService.kt
+new file mode 100644
+index 0000000..51be533
+--- /dev/null
++++ b/app/src/main/java/com/example/device/vscreen/AsuShellUserService.kt
+@@ -0,0 +1,453 @@
++package com.example.device.vscreen
++
++import android.annotation.SuppressLint
++import android.content.AttributionSource
++import android.content.Context
++import android.content.ContextWrapper
++import android.graphics.Bitmap
++import android.graphics.PixelFormat
++import android.hardware.display.DisplayManager
++import android.hardware.display.VirtualDisplay
++import android.media.Image
++import android.media.ImageReader
++import android.os.Build
++import android.os.Handler
++import android.os.HandlerThread
++import android.os.Process
++import android.os.SystemClock
++import android.view.InputDevice
++import android.view.InputEvent
++import android.view.KeyCharacterMap
++import android.view.KeyEvent
++import android.view.MotionEvent
++import java.io.ByteArrayOutputStream
++import java.util.concurrent.TimeUnit
++import kotlin.system.exitProcess
++
++/**
++ * Layanan yang dijalankan Shizuku di proses terpisah dengan uid shell (2000).
++ *
++ * Tugasnya hanya:
++ *  1. membuat layar virtual (VirtualDisplay) yang tidak terlihat, dengan ImageReader sebagai permukaannya;
++ *  2. membuka aplikasi/URL di layar itu (`am start --display`);
++ *  3. menyuntikkan ketukan, geser, tekan lama, dan tombol navigasi ke layar itu;
++ *  4. mengirim bingkai terakhir sebagai JPEG.
++ *
++ * Teknik pembuatan layar dan injeksi input mengikuti pendekatan scrcpy (Apache-2.0)
++ * yang juga dipakai Mika. Tidak ada metode eksekusi perintah bebas: setiap operasi
++ * divalidasi agar model AI tidak bisa memakai layanan ini sebagai shell.
++ *
++ * Konstruktor ber-[Context] dipanggil oleh Shizuku v13+.
++ */
++class AsuShellUserService(private val baseContext: Context) : IAsuShellService.Stub() {
++
++    private val lock = Any()
++    private var virtualDisplay: VirtualDisplay? = null
++    private var imageReader: ImageReader? = null
++    private var readerThread: HandlerThread? = null
++    private var latestImage: Image? = null
++    private var cachedFrame: Bitmap? = null
++    @Volatile private var lastErrorMessage: String = ""
++
++    // ---------------------------------------------------------------- layar virtual
++
++    override fun createDisplay(width: Int, height: Int, densityDpi: Int): Int = synchronized(lock) {
++        virtualDisplay?.display?.displayId?.let { return it }
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
++            return fail("Layar virtual latar belakang butuh Android 11 atau lebih baru.")
++        }
++        val w = width.coerceIn(320, 4096)
++        val h = height.coerceIn(320, 4096)
++        val dpi = densityDpi.coerceIn(120, 800)
++
++        val thread = HandlerThread("asu-vscreen-frames").apply { start() }
++        val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
++        reader.setOnImageAvailableListener({ r ->
++            // Simpan hanya bingkai terbaru agar antrean buffer tidak penuh.
++            val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
++            synchronized(lock) {
++                latestImage?.close()
++                latestImage = img
++            }
++        }, Handler(thread.looper))
++
++        val displayManager = try {
++            newShellDisplayManager()
++        } catch (t: Throwable) {
++            reader.close(); thread.quitSafely()
++            return fail("Gagal membuat DisplayManager shell: ${t.rootMessage()}")
++        }
++
++        var created: VirtualDisplay? = null
++        var lastFailure: Throwable? = null
++        for (flags in candidateFlags()) {
++            try {
++                created = displayManager.createVirtualDisplay(DISPLAY_NAME, w, h, dpi, reader.surface, flags)
++                if (created != null) break
++            } catch (t: Throwable) {
++                lastFailure = t
++            }
++        }
++        if (created == null) {
++            reader.close(); thread.quitSafely()
++            val hint = if (Process.myUid() == 0) {
++                " Shizuku sedang berjalan dalam mode root; jalankan Shizuku lewat Wireless debugging/ADB (uid shell)."
++            } else ""
++            return fail("Android menolak membuat layar virtual: ${lastFailure?.rootMessage() ?: "tidak diketahui"}.$hint")
++        }
++
++        virtualDisplay = created
++        imageReader = reader
++        readerThread = thread
++        lastErrorMessage = ""
++        created.display.displayId
++    }
++
++    override fun releaseDisplay() = synchronized(lock) {
++        runCatching { virtualDisplay?.release() }
++        virtualDisplay = null
++        runCatching { latestImage?.close() }
++        latestImage = null
++        runCatching { imageReader?.close() }
++        imageReader = null
++        readerThread?.quitSafely()
++        readerThread = null
++        cachedFrame?.recycle()
++        cachedFrame = null
++    }
++
++    override fun getDisplayId(): Int = synchronized(lock) { virtualDisplay?.display?.displayId ?: -1 }
++
++    override fun serviceUid(): Int = Process.myUid()
++
++    override fun lastError(): String = lastErrorMessage
++
++    override fun destroy() {
++        releaseDisplay()
++        exitProcess(0)
++    }
++
++    // ---------------------------------------------------------------- membuka aplikasi / URL
++
++    override fun launchComponent(flattenedComponent: String?): Boolean {
++        val comp = flattenedComponent?.trim().orEmpty()
++        if (!COMPONENT_REGEX.matches(comp)) return failBool("Komponen tidak valid: $comp")
++        val id = getDisplayId().takeIf { it >= 0 } ?: return failBool("Layar virtual belum dibuat.")
++        return runAm(listOf("am", "start", "--display", id.toString(), "-f", FLAG_NEW_TASK, "-n", comp))
++    }
++
++    override fun openUrl(url: String?): Boolean {
++        val u = url?.trim().orEmpty()
++        val lower = u.lowercase()
++        if (u.length > 2048 || u.any { it.isWhitespace() } ||
++            !(lower.startsWith("https://") || lower.startsWith("http://"))
++        ) {
++            return failBool("Hanya URL http/https yang boleh dibuka di layar latar belakang.")
++        }
++        val id = getDisplayId().takeIf { it >= 0 } ?: return failBool("Layar virtual belum dibuat.")
++        return runAm(
++            listOf(
++                "am", "start", "--display", id.toString(), "-f", FLAG_NEW_TASK,
++                "-a", "android.intent.action.VIEW", "-d", u
++            )
++        )
++    }
++
++    // ---------------------------------------------------------------- input
++
++    override fun tap(x: Int, y: Int): Boolean {
++        val id = getDisplayId().takeIf { it >= 0 } ?: return failBool("Layar virtual belum dibuat.")
++        val down = SystemClock.uptimeMillis()
++        val ok = injectTouch(id, down, MotionEvent.ACTION_DOWN, x, y) &&
++            sleepThen(55L) { injectTouch(id, down, MotionEvent.ACTION_UP, x, y) }
++        return ok || shellInput(id, "tap", x.toString(), y.toString())
++    }
++
++    override fun longPress(x: Int, y: Int, durationMs: Long): Boolean {
++        val id = getDisplayId().takeIf { it >= 0 } ?: return failBool("Layar virtual belum dibuat.")
++        val hold = durationMs.coerceIn(450L, 1500L)
++        val down = SystemClock.uptimeMillis()
++        val ok = injectTouch(id, down, MotionEvent.ACTION_DOWN, x, y) &&
++            sleepThen(hold) { injectTouch(id, down, MotionEvent.ACTION_UP, x, y) }
++        return ok || shellInput(id, "swipe", "$x", "$y", "$x", "$y", "$hold")
++    }
++
++    override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean {
++        val id = getDisplayId().takeIf { it >= 0 } ?: return failBool("Layar virtual belum dibuat.")
++        val duration = durationMs.coerceIn(80L, 2500L)
++        val steps = (duration / 16L).toInt().coerceIn(5, 120)
++        val down = SystemClock.uptimeMillis()
++        var ok = injectTouch(id, down, MotionEvent.ACTION_DOWN, x1, y1)
++        var i = 1
++        while (ok && i <= steps) {
++            Thread.sleep(duration / steps)
++            val t = i.toFloat() / steps
++            val x = (x1 + (x2 - x1) * t).toInt()
++            val y = (y1 + (y2 - y1) * t).toInt()
++            ok = injectTouch(id, down, MotionEvent.ACTION_MOVE, x, y)
++            i++
++        }
++        if (ok) ok = injectTouch(id, down, MotionEvent.ACTION_UP, x2, y2)
++        return ok || shellInput(id, "swipe", "$x1", "$y1", "$x2", "$y2", "$duration")
++    }
++
++    override fun key(keyCode: Int): Boolean {
++        if (keyCode !in ALLOWED_KEYS) return failBool("Tombol $keyCode tidak diizinkan di layar latar belakang.")
++        val id = getDisplayId().takeIf { it >= 0 } ?: return failBool("Layar virtual belum dibuat.")
++        val now = SystemClock.uptimeMillis()
++        val ok = injectKey(id, now, KeyEvent.ACTION_DOWN, keyCode) &&
++            injectKey(id, now, KeyEvent.ACTION_UP, keyCode)
++        return ok || shellInput(id, "keyevent", keyCode.toString())
++    }
++
++    // ---------------------------------------------------------------- tangkapan bingkai
++
++    override fun captureJpeg(maxDimension: Int, quality: Int): ByteArray? {
++        val frame = synchronized(lock) {
++            latestImage?.let { img ->
++                val bmp = runCatching { imageToBitmap(img) }.getOrNull()
++                img.close()
++                latestImage = null
++                if (bmp != null) {
++                    cachedFrame?.recycle()
++                    cachedFrame = bmp
++                }
++            }
++            cachedFrame?.copy(Bitmap.Config.ARGB_8888, false)
++        } ?: return null
++
++        val maxSide = maxOf(frame.width, frame.height)
++        val limit = maxDimension.coerceIn(240, 2160)
++        val scaled = if (maxSide > limit) {
++            val ratio = limit.toFloat() / maxSide
++            Bitmap.createScaledBitmap(frame, (frame.width * ratio).toInt(), (frame.height * ratio).toInt(), true)
++                .also { if (it !== frame) frame.recycle() }
++        } else frame
++
++        // Batas transaksi Binder ±1 MB: turunkan kualitas bila terlalu besar.
++        var q = quality.coerceIn(30, 95)
++        var bytes: ByteArray
++        do {
++            val out = ByteArrayOutputStream()
++            scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
++            bytes = out.toByteArray()
++            q -= 15
++        } while (bytes.size > MAX_FRAME_BYTES && q >= 30)
++        scaled.recycle()
++        return bytes.takeIf { it.size <= MAX_FRAME_BYTES }
++    }
++
++    // ---------------------------------------------------------------- internal
++
++    @SuppressLint("PrivateApi", "SoonBlockedPrivateApi")
++    private fun newShellDisplayManager(): DisplayManager {
++        val ctor = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
++        ctor.isAccessible = true
++        return ctor.newInstance(ShellContext(baseContext))
++    }
++
++    private fun candidateFlags(): List<Int> {
++        val basic = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or
++            FLAG_ROTATES_WITH_CONTENT or FLAG_DESTROY_CONTENT_ON_REMOVAL
++        var full = basic
++        if (Build.VERSION.SDK_INT >= 33) {
++            full = full or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED or FLAG_TOUCH_FEEDBACK_DISABLED
++        }
++        if (Build.VERSION.SDK_INT >= 34) {
++            full = full or FLAG_OWN_FOCUS or FLAG_DEVICE_DISPLAY_GROUP
++        }
++        // Beberapa ROM menolak flag "trusted"; coba lagi dengan flag dasar.
++        return listOf(full, basic).distinct()
++    }
++
++    private val inputManager: Any? by lazy {
++        runCatching {
++            if (Build.VERSION.SDK_INT >= 34) {
++                Class.forName("android.hardware.input.InputManagerGlobal").getMethod("getInstance").invoke(null)
++            } else {
++                Class.forName("android.hardware.input.InputManager").getDeclaredMethod("getInstance").invoke(null)
++            }
++        }.getOrNull()
++    }
++
++    private val injectMethod by lazy {
++        runCatching {
++            inputManager?.javaClass?.getMethod(
++                "injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType
++            )
++        }.getOrNull()
++    }
++
++    private val setDisplayIdMethod by lazy {
++        runCatching { InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType) }.getOrNull()
++    }
++
++    private fun inject(event: InputEvent, displayId: Int): Boolean {
++        val im = inputManager ?: return false
++        val method = injectMethod ?: return false
++        val setDisplay = setDisplayIdMethod ?: return false
++        return runCatching {
++            setDisplay.invoke(event, displayId)
++            method.invoke(im, event, INJECT_ASYNC) as Boolean
++        }.getOrDefault(false)
++    }
++
++    private fun injectTouch(displayId: Int, downTime: Long, action: Int, x: Int, y: Int): Boolean {
++        val props = MotionEvent.PointerProperties().apply {
++            id = 0
++            toolType = MotionEvent.TOOL_TYPE_FINGER
++        }
++        val coords = MotionEvent.PointerCoords().apply {
++            this.x = x.toFloat()
++            this.y = y.toFloat()
++            pressure = if (action == MotionEvent.ACTION_UP) 0f else 1f
++            size = 1f
++        }
++        val event = MotionEvent.obtain(
++            downTime, SystemClock.uptimeMillis(), action, 1,
++            arrayOf(props), arrayOf(coords), 0, 0, 1f, 1f,
++            0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
++        )
++        return try {
++            inject(event, displayId)
++        } finally {
++            event.recycle()
++        }
++    }
++
++    private fun injectKey(displayId: Int, downTime: Long, action: Int, keyCode: Int): Boolean {
++        val event = KeyEvent(
++            downTime, SystemClock.uptimeMillis(), action, keyCode, 0, 0,
++            KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD
++        )
++        return inject(event, displayId)
++    }
++
++    private inline fun sleepThen(ms: Long, block: () -> Boolean): Boolean {
++        Thread.sleep(ms)
++        return block()
++    }
++
++    /** Cadangan bila injeksi lewat refleksi gagal: perintah `input -d` dengan argumen angka saja. */
++    private fun shellInput(displayId: Int, vararg args: String): Boolean {
++        if (args.drop(1).any { a -> a.any { !it.isDigit() && it != '-' } }) return false
++        return runProcess(listOf("input", "-d", displayId.toString()) + args.toList(), 6L) == 0
++    }
++
++    private fun runAm(cmd: List<String>): Boolean {
++        val output = StringBuilder()
++        val code = runProcess(cmd, 10L, output)
++        val text = output.toString()
++        val ok = code == 0 && !text.contains("Error", ignoreCase = true) &&
++            !text.contains("Exception", ignoreCase = true)
++        if (!ok) lastErrorMessage = text.lines().firstOrNull { it.contains("Error", true) || it.contains("Exception", true) }
++            ?.take(300) ?: "am start gagal (kode $code)."
++        return ok
++    }
++
++    private fun runProcess(cmd: List<String>, timeoutS: Long, output: StringBuilder? = null): Int {
++        return try {
++            val p = ProcessBuilder(cmd).redirectErrorStream(true).start()
++            val reader = Thread {
++                runCatching { p.inputStream.bufferedReader().forEachLine { line -> output?.appendLine(line) } }
++            }.apply { start() }
++            if (!p.waitFor(timeoutS, TimeUnit.SECONDS)) {
++                p.destroyForcibly()
++                lastErrorMessage = "Perintah melewati batas waktu: ${cmd.firstOrNull()}"
++                -1
++            } else {
++                reader.join(500L)
++                p.exitValue()
++            }
++        } catch (t: Throwable) {
++            lastErrorMessage = t.rootMessage()
++            -1
++        }
++    }
++
++    private fun imageToBitmap(image: Image): Bitmap {
++        val plane = image.planes[0]
++        val pixelStride = plane.pixelStride
++        val rowPadding = plane.rowStride - pixelStride * image.width
++        val padded = Bitmap.createBitmap(image.width + rowPadding / pixelStride, image.height, Bitmap.Config.ARGB_8888)
++        padded.copyPixelsFromBuffer(plane.buffer)
++        if (padded.width == image.width) return padded
++        return Bitmap.createBitmap(padded, 0, 0, image.width, image.height).also { padded.recycle() }
++    }
++
++    private fun fail(message: String): Int {
++        lastErrorMessage = message
++        return -1
++    }
++
++    private fun failBool(message: String): Boolean {
++        lastErrorMessage = message
++        return false
++    }
++
++    private fun Throwable.rootMessage(): String {
++        var t: Throwable = this
++        while (t.cause != null && t.cause !== t) t = t.cause!!
++        return "${t.javaClass.simpleName}: ${t.message ?: ""}".take(300)
++    }
++
++    /**
++     * Context palsu yang mengaku sebagai paket "com.android.shell" agar DisplayManagerService
++     * menerima pemanggil ber-uid shell (cara yang sama dengan scrcpy).
++     */
++    private class ShellContext(base: Context) : ContextWrapper(base) {
++        override fun getPackageName(): String = SHELL_PACKAGE
++        override fun getOpPackageName(): String = SHELL_PACKAGE
++        override fun getApplicationContext(): Context = this
++        override fun getAttributionSource(): AttributionSource {
++            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
++                AttributionSource.Builder(Process.myUid()).setPackageName(SHELL_PACKAGE).build()
++            } else {
++                super.getAttributionSource()
++            }
++        }
++    }
++
++    companion object {
++        private const val DISPLAY_NAME = "asu-background"
++        private const val SHELL_PACKAGE = "com.android.shell"
++        private const val FLAG_NEW_TASK = "0x10000000"
++        private const val INJECT_ASYNC = 0
++        private const val MAX_FRAME_BYTES = 900 * 1024
++
++        // DisplayManager.VIRTUAL_DISPLAY_FLAG_* (sebagian tersembunyi dari SDK publik)
++        private const val FLAG_PUBLIC = 1 shl 0
++        private const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
++        private const val FLAG_SUPPORTS_TOUCH = 1 shl 6
++        private const val FLAG_ROTATES_WITH_CONTENT = 1 shl 7
++        private const val FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
++        private const val FLAG_TRUSTED = 1 shl 10
++        private const val FLAG_OWN_DISPLAY_GROUP = 1 shl 11
++        private const val FLAG_ALWAYS_UNLOCKED = 1 shl 12
++        private const val FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
++        private const val FLAG_OWN_FOCUS = 1 shl 14
++        private const val FLAG_DEVICE_DISPLAY_GROUP = 1 shl 15
++
++        private val COMPONENT_REGEX = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+/[A-Za-z0-9_.$]+$""")
++
++        private val ALLOWED_KEYS = setOf(
++            KeyEvent.KEYCODE_BACK,
++            KeyEvent.KEYCODE_ENTER,
++            KeyEvent.KEYCODE_DEL,
++            KeyEvent.KEYCODE_FORWARD_DEL,
++            KeyEvent.KEYCODE_TAB,
++            KeyEvent.KEYCODE_ESCAPE,
++            KeyEvent.KEYCODE_SPACE,
++            KeyEvent.KEYCODE_DPAD_UP,
++            KeyEvent.KEYCODE_DPAD_DOWN,
++            KeyEvent.KEYCODE_DPAD_LEFT,
++            KeyEvent.KEYCODE_DPAD_RIGHT,
++            KeyEvent.KEYCODE_DPAD_CENTER,
++            KeyEvent.KEYCODE_PAGE_UP,
++            KeyEvent.KEYCODE_PAGE_DOWN,
++            KeyEvent.KEYCODE_MOVE_HOME,
++            KeyEvent.KEYCODE_MOVE_END,
++            KeyEvent.KEYCODE_SEARCH
++        )
++    }
++}
+diff --git a/app/src/main/java/com/example/device/vscreen/VirtualScreenManager.kt b/app/src/main/java/com/example/device/vscreen/VirtualScreenManager.kt
+new file mode 100644
+index 0000000..6fde67e
+--- /dev/null
++++ b/app/src/main/java/com/example/device/vscreen/VirtualScreenManager.kt
+@@ -0,0 +1,302 @@
++package com.example.device.vscreen
++
++import android.content.ComponentName
++import android.content.Context
++import android.content.ServiceConnection
++import android.content.pm.PackageManager
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import android.hardware.display.DisplayManager
++import android.os.Build
++import android.os.IBinder
++import android.util.DisplayMetrics
++import android.view.Display
++import com.example.BuildConfig
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
++import kotlin.coroutines.coroutineContext
++import rikka.shizuku.Shizuku
++
++/**
++ * Pengelola "layar latar belakang": layar virtual tak terlihat tempat A.S.U menjalankan aplikasi
++ * dan mengontrolnya, sementara pengguna tetap bebas memakai layar utama.
++ *
++ * Alur:
++ *  1. Shizuku harus berjalan (lewat Wireless debugging/ADB) dan A.S.U diberi izin Shizuku.
++ *  2. [start] mengikat [AsuShellUserService] (uid shell) lalu membuat layar virtual seukuran layar utama.
++ *  3. Selama [targetDisplayId] >= 0, AndeeAccessibilityService membaca node dari layar itu dan
++ *     mengirim ketukan/geser/tombol lewat manajer ini, bukan lewat dispatchGesture.
++ *  4. [routeToMain] mengembalikan kontrol ke layar utama (aplikasi di layar latar tetap hidup);
++ *     [stop] menghapus layar virtual beserta aplikasinya.
++ *
++ * Layar otomatis dihapus setelah [IDLE_RELEASE_MS] tanpa aktivitas agar tidak menguras baterai.
++ */
++object VirtualScreenManager {
++
++    enum class Phase { OFF, UNSUPPORTED, SHIZUKU_NOT_RUNNING, NEED_PERMISSION, STARTING, READY, ERROR }
++
++    data class Status(
++        val phase: Phase = Phase.OFF,
++        val displayId: Int = -1,
++        val routed: Boolean = false,
++        val message: String = ""
++    )
++
++    private const val PERMISSION_REQUEST_CODE = 0xA5
++    private const val BIND_TIMEOUT_MS = 10_000L
++    private const val IDLE_RELEASE_MS = 10 * 60_000L
++
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private val startMutex = Mutex()
++
++    private val _status = MutableStateFlow(Status())
++    val status: StateFlow<Status> = _status.asStateFlow()
++
++    @Volatile private var service: IAsuShellService? = null
++    @Volatile private var bindWaiter: CompletableDeferred<IAsuShellService?>? = null
++    @Volatile private var routedDisplayId: Int = -1
++    @Volatile private var idleJob: Job? = null
++    @Volatile private var permissionWaiter: CompletableDeferred<Boolean>? = null
++    @Volatile private var listenerInstalled = false
++
++    /** displayId tujuan kontrol, atau -1 bila kontrol diarahkan ke layar utama. */
++    fun targetDisplayId(): Int = if (service != null) routedDisplayId else -1
++
++    fun isRoutedToBackground(): Boolean = targetDisplayId() >= 0
++
++    fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
++
++    // ------------------------------------------------------------------ Shizuku
++
++    fun isShizukuRunning(): Boolean = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
++
++    fun hasShizukuPermission(): Boolean = runCatching {
++        isShizukuRunning() && !Shizuku.isPreV11() &&
++            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
++    }.getOrDefault(false)
++
++    /** Memperbarui status tanpa memulai apa pun (untuk kartu di Pengaturan). */
++    fun refreshStatus() {
++        val current = _status.value
++        if (current.phase == Phase.READY || current.phase == Phase.STARTING) return
++        _status.value = when {
++            !isSupported() -> Status(Phase.UNSUPPORTED, message = "Butuh Android 11 atau lebih baru.")
++            !isShizukuRunning() -> Status(Phase.SHIZUKU_NOT_RUNNING, message = "Shizuku belum berjalan.")
++            !hasShizukuPermission() -> Status(Phase.NEED_PERMISSION, message = "Izin Shizuku untuk A.S.U belum diberikan.")
++            else -> Status(Phase.OFF, message = current.message.ifBlank { "Siap dinyalakan." })
++        }
++    }
++
++    /** Meminta izin Shizuku dan menunggu jawabannya (maks. 60 detik). */
++    suspend fun requestShizukuPermission(): Boolean {
++        if (!isShizukuRunning()) return false
++        if (hasShizukuPermission()) return true
++        if (Shizuku.isPreV11()) return false
++        installPermissionListener()
++        val waiter = CompletableDeferred<Boolean>()
++        permissionWaiter = waiter
++        withContext(Dispatchers.Main) { Shizuku.requestPermission(PERMISSION_REQUEST_CODE) }
++        val granted = withTimeoutOrNull(60_000L) { waiter.await() } ?: false
++        permissionWaiter = null
++        refreshStatus()
++        return granted
++    }
++
++    private fun installPermissionListener() {
++        if (listenerInstalled) return
++        listenerInstalled = true
++        Shizuku.addRequestPermissionResultListener { requestCode, grantResult ->
++            if (requestCode == PERMISSION_REQUEST_CODE) {
++                permissionWaiter?.complete(grantResult == PackageManager.PERMISSION_GRANTED)
++            }
++        }
++        Shizuku.addBinderDeadListener { onServiceLost("Shizuku berhenti; layar latar belakang dimatikan.") }
++    }
++
++    // ------------------------------------------------------------------ siklus hidup
++
++    /**
++     * Menyalakan layar latar belakang dan mengarahkan kontrol ke sana.
++     * Mengembalikan displayId, atau pesan galat yang bisa dibacakan ke pengguna.
++     */
++    suspend fun start(context: Context): Result<Int> = startMutex.withLock {
++        if (!isSupported()) return fail(Phase.UNSUPPORTED, "Layar latar belakang butuh Android 11 atau lebih baru.")
++        if (!isShizukuRunning()) {
++            return fail(
++                Phase.SHIZUKU_NOT_RUNNING,
++                "Shizuku belum berjalan. Buka aplikasi Shizuku lalu jalankan lewat Wireless debugging."
++            )
++        }
++        if (!hasShizukuPermission() && !requestShizukuPermission()) {
++            return fail(Phase.NEED_PERMISSION, "Izin Shizuku untuk A.S.U ditolak atau belum diberikan.")
++        }
++        installPermissionListener()
++        _status.value = Status(Phase.STARTING, message = "Menyalakan layar latar belakang…")
++
++        val svc = service ?: bind(context.applicationContext)
++            ?: return fail(Phase.ERROR, "Gagal mengikat layanan shell Shizuku (batas waktu).")
++
++        val (w, h, dpi) = mainDisplaySize(context)
++        val id = withContext(Dispatchers.IO) {
++            runCatching { svc.createDisplay(w, h, dpi) }.getOrDefault(-1)
++        }
++        if (id < 0) {
++            val reason = runCatching { svc.lastError() }.getOrNull().orEmpty().ifBlank { "alasan tidak diketahui" }
++            return fail(Phase.ERROR, "Layar virtual gagal dibuat: $reason")
++        }
++        routedDisplayId = id
++        touch()
++        _status.value = Status(Phase.READY, displayId = id, routed = true, message = "Layar latar belakang aktif (#$id).")
++        Result.success(id)
++    }
++
++    /** Arahkan kontrol kembali ke layar utama; layar latar (dan aplikasinya) tetap hidup. */
++    fun routeToMain() {
++        routedDisplayId = -1
++        val id = service?.let { runCatching { it.displayId }.getOrDefault(-1) } ?: -1
++        if (id >= 0) {
++            _status.value = Status(Phase.READY, displayId = id, routed = false, message = "Kontrol di layar utama; layar latar #$id tetap hidup.")
++        }
++    }
++
++    /** Arahkan kembali ke layar latar yang sudah ada (tanpa membuat ulang). */
++    fun routeToBackgroundIfAlive(): Boolean {
++        val id = service?.let { runCatching { it.displayId }.getOrDefault(-1) } ?: -1
++        if (id < 0) return false
++        routedDisplayId = id
++        touch()
++        _status.value = Status(Phase.READY, displayId = id, routed = true, message = "Layar latar belakang aktif (#$id).")
++        return true
++    }
++
++    /** Menghapus layar virtual dan melepas layanan shell. */
++    suspend fun stop(reason: String = "Layar latar belakang dimatikan.") {
++        routedDisplayId = -1
++        // Jangan membatalkan diri sendiri bila dipanggil dari penghitung waktu idle.
++        val pending = idleJob
++        idleJob = null
++        if (pending != null && pending != coroutineContext[Job]) pending.cancel()
++        val svc = service
++        withContext(Dispatchers.IO) { runCatching { svc?.releaseDisplay() } }
++        unbind()
++        _status.value = Status(Phase.OFF, message = reason)
++    }
++
++    private suspend fun bind(appContext: Context): IAsuShellService? {
++        val waiter = CompletableDeferred<IAsuShellService?>()
++        bindWaiter = waiter
++        val args = userServiceArgs(appContext)
++        withContext(Dispatchers.Main) {
++            runCatching { Shizuku.bindUserService(args, connection) }
++                .onFailure { waiter.complete(null) }
++        }
++        val bound = withTimeoutOrNull(BIND_TIMEOUT_MS) { waiter.await() }
++        bindWaiter = null
++        return bound
++    }
++
++    private fun unbind() {
++        val ctxArgs = lastArgs ?: return
++        runCatching { Shizuku.unbindUserService(ctxArgs, connection, true) }
++        service = null
++    }
++
++    @Volatile private var lastArgs: Shizuku.UserServiceArgs? = null
++
++    private fun userServiceArgs(appContext: Context): Shizuku.UserServiceArgs =
++        Shizuku.UserServiceArgs(ComponentName(appContext.packageName, AsuShellUserService::class.java.name))
++            .daemon(false)
++            .processNameSuffix("vscreen")
++            .debuggable(BuildConfig.DEBUG)
++            .version(BuildConfig.VERSION_CODE)
++            .also { lastArgs = it }
++
++    private val connection = object : ServiceConnection {
++        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
++            val svc = if (binder != null && binder.pingBinder()) IAsuShellService.Stub.asInterface(binder) else null
++            service = svc
++            bindWaiter?.complete(svc)
++        }
++
++        override fun onServiceDisconnected(name: ComponentName?) {
++            onServiceLost("Layanan layar latar belakang terputus.")
++        }
++    }
++
++    private fun onServiceLost(message: String) {
++        service = null
++        routedDisplayId = -1
++        idleJob?.cancel()
++        bindWaiter?.complete(null)
++        if (_status.value.phase != Phase.OFF) {
++            _status.value = Status(Phase.ERROR, message = message)
++        }
++    }
++
++    private fun touch() {
++        idleJob?.cancel()
++        idleJob = scope.launch {
++            delay(IDLE_RELEASE_MS)
++            stop("Layar latar belakang dimatikan otomatis setelah 10 menit tidak dipakai.")
++        }
++    }
++
++    private fun <T> fail(phase: Phase, message: String): Result<T> {
++        _status.value = Status(phase, message = message)
++        return Result.failure(IllegalStateException(message))
++    }
++
++    @Suppress("DEPRECATION")
++    private fun mainDisplaySize(context: Context): Triple<Int, Int, Int> {
++        val dm = context.getSystemService(DisplayManager::class.java)
++        val metrics = DisplayMetrics()
++        val display = dm?.getDisplay(Display.DEFAULT_DISPLAY)
++        if (display != null) display.getRealMetrics(metrics) else metrics.setTo(context.resources.displayMetrics)
++        // Selalu potret agar tata letak aplikasi sama dengan yang biasa dibaca agen.
++        val w = minOf(metrics.widthPixels, metrics.heightPixels)
++        val h = maxOf(metrics.widthPixels, metrics.heightPixels)
++        return Triple(w, h, metrics.densityDpi)
++    }
++
++    // ------------------------------------------------------------------ operasi (dipanggil dari service aksesibilitas)
++
++    private suspend fun <T> call(default: T, block: (IAsuShellService) -> T): T = withContext(Dispatchers.IO) {
++        val svc = service ?: return@withContext default
++        touch()
++        runCatching { block(svc) }.getOrDefault(default)
++    }
++
++    suspend fun tap(x: Float, y: Float): Boolean = call(false) { it.tap(x.toInt(), y.toInt()) }
++
++    suspend fun longPress(x: Float, y: Float, durationMs: Long): Boolean =
++        call(false) { it.longPress(x.toInt(), y.toInt(), durationMs) }
++
++    suspend fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
++        call(false) { it.swipe(x1.toInt(), y1.toInt(), x2.toInt(), y2.toInt(), durationMs) }
++
++    suspend fun key(keyCode: Int): Boolean = call(false) { it.key(keyCode) }
++
++    suspend fun launchComponent(component: ComponentName): Boolean =
++        call(false) { it.launchComponent(component.flattenToString()) }
++
++    suspend fun openUrl(url: String): Boolean = call(false) { it.openUrl(url) }
++
++    suspend fun captureBitmap(maxDimensionPx: Int = 1080): Bitmap? {
++        val bytes = call<ByteArray?>(null) { it.captureJpeg(maxDimensionPx, 80) } ?: return null
++        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
++    }
++
++    suspend fun lastError(): String = call("") { it.lastError() }
++}
+diff --git a/app/src/main/java/com/example/ui/AndeeViewModel.kt b/app/src/main/java/com/example/ui/AndeeViewModel.kt
+index 3667a94..91da8c9 100644
+--- a/app/src/main/java/com/example/ui/AndeeViewModel.kt
++++ b/app/src/main/java/com/example/ui/AndeeViewModel.kt
+@@ -40,6 +40,7 @@ import com.example.device.GitHubRepoSummary
+ import com.example.device.NotificationActionHub
+ import com.example.device.PermissionStatusSnapshot
+ import com.example.device.TtsVoiceInfo
++import com.example.device.vscreen.VirtualScreenManager
+ import com.example.mcp.LocalMcpHttpServer
+ import com.example.mcp.McpConfigCodec
+ import com.example.mcp.McpQueuedTask
+@@ -131,6 +132,7 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
+         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+ 
+     val mcpServerStatus: StateFlow<McpServerRuntimeStatus> = AndeeRuntime.localMcpHttpServer.status
++    val backgroundScreenStatus: StateFlow<VirtualScreenManager.Status> = VirtualScreenManager.status
+     val mcpQueuedTasks: StateFlow<List<McpQueuedTask>> = AndeeRuntime.mcpTaskQueueManager.tasks
+     val remoteMcpServers: StateFlow<List<McpRemoteServerConfig>> = settings
+         .map { McpConfigCodec.decodeRemoteServers(it.remoteMcpServersJson) }
+@@ -788,6 +790,40 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
+         viewModelScope.launch { settingsRepo.setVisionPerceptionEnabled(enabled) }
+     }
+ 
++    /** Toggle "Layar Latar Belakang". Mematikan juga menutup layar virtual yang sedang hidup. */
++    fun setBackgroundScreenEnabled(enabled: Boolean) {
++        viewModelScope.launch {
++            settingsRepo.setBackgroundScreenEnabled(enabled)
++            if (enabled) {
++                VirtualScreenManager.refreshStatus()
++                if (VirtualScreenManager.isShizukuRunning() && !VirtualScreenManager.hasShizukuPermission()) {
++                    VirtualScreenManager.requestShizukuPermission()
++                }
++            } else {
++                VirtualScreenManager.stop()
++            }
++        }
++    }
++
++    fun refreshBackgroundScreenStatus() = VirtualScreenManager.refreshStatus()
++
++    fun requestBackgroundScreenPermission() {
++        viewModelScope.launch { VirtualScreenManager.requestShizukuPermission() }
++    }
++
++    /** Uji: nyalakan layar latar lalu kembalikan kontrol ke layar utama (layar tetap hidup sampai dimatikan). */
++    fun testBackgroundScreen() {
++        viewModelScope.launch {
++            if (VirtualScreenManager.start(getApplication()).isSuccess) {
++                VirtualScreenManager.routeToMain()
++            }
++        }
++    }
++
++    fun stopBackgroundScreen() {
++        viewModelScope.launch { VirtualScreenManager.stop() }
++    }
++
+     fun setAutoLearnSkills(enabled: Boolean) {
+         viewModelScope.launch { settingsRepo.setAutoLearnSkills(enabled) }
+     }
+diff --git a/app/src/main/java/com/example/ui/screens/PersonaAndPermissionsScreen.kt b/app/src/main/java/com/example/ui/screens/PersonaAndPermissionsScreen.kt
+index 8a804c4..a6c4442 100644
+--- a/app/src/main/java/com/example/ui/screens/PersonaAndPermissionsScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/PersonaAndPermissionsScreen.kt
+@@ -107,6 +107,7 @@ import com.example.ui.AndeeViewModel
+ import com.example.ui.GitHubUpdateUiState
+ import com.example.ui.SettingsBackupUiStatus
+ import com.example.ui.components.AndeeOrbAvatar
++import com.example.device.vscreen.VirtualScreenManager
+ import java.text.SimpleDateFormat
+ import java.util.Date
+ import java.util.Locale
+@@ -137,6 +138,7 @@ fun PersonaAndPermissionsScreen(
+     val settingsBackupStatus by viewModel.settingsBackupStatus.collectAsStateWithLifecycle()
+     val settingsImportRevision by viewModel.settingsImportRevision.collectAsStateWithLifecycle()
+     val mcpServerStatus by viewModel.mcpServerStatus.collectAsStateWithLifecycle()
++    val backgroundScreenStatus by viewModel.backgroundScreenStatus.collectAsStateWithLifecycle()
+     val mcpQueuedTasks by viewModel.mcpQueuedTasks.collectAsStateWithLifecycle()
+     val remoteMcpServers by viewModel.remoteMcpServers.collectAsStateWithLifecycle()
+     val mcpFeedback by viewModel.mcpFeedbackMessage.collectAsStateWithLifecycle()
+@@ -1529,6 +1531,72 @@ fun PersonaAndPermissionsScreen(
+                         )
+                     }
+ 
++                    // Layar Latar Belakang (layar virtual via Shizuku)
++                    Surface(
++                        shape = RoundedCornerShape(16.dp),
++                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
++                        modifier = Modifier.fillMaxWidth()
++                    ) {
++                        Column(
++                            modifier = Modifier.padding(14.dp),
++                            verticalArrangement = Arrangement.spacedBy(10.dp)
++                        ) {
++                            LaunchedEffect(settings.backgroundScreenEnabled) { viewModel.refreshBackgroundScreenStatus() }
++                            Row(
++                                modifier = Modifier.fillMaxWidth(),
++                                horizontalArrangement = Arrangement.SpaceBetween,
++                                verticalAlignment = Alignment.CenterVertically
++                            ) {
++                                Column(modifier = Modifier.weight(1f)) {
++                                    Text("Layar Latar Belakang (Shizuku)", style = MaterialTheme.typography.titleMedium)
++                                    Text(
++                                        text = "A.S.U bisa membuat layar virtual tak terlihat dan mengerjakan tugas di sana, sementara kamu tetap memakai HP. Butuh Android 11+ dan aplikasi Shizuku yang dijalankan lewat Wireless debugging.",
++                                        style = MaterialTheme.typography.bodySmall,
++                                        color = MaterialTheme.colorScheme.onSurfaceVariant
++                                    )
++                                }
++                                Switch(
++                                    checked = settings.backgroundScreenEnabled,
++                                    onCheckedChange = { viewModel.setBackgroundScreenEnabled(it) },
++                                    modifier = Modifier.testTag("switch_background_screen")
++                                )
++                            }
++                            if (settings.backgroundScreenEnabled) {
++                                Text(
++                                    text = "Status: " + backgroundScreenStatus.message.ifBlank { backgroundScreenStatus.phase.name },
++                                    style = MaterialTheme.typography.bodySmall,
++                                    color = if (backgroundScreenStatus.phase == VirtualScreenManager.Phase.ERROR) {
++                                        MaterialTheme.colorScheme.error
++                                    } else {
++                                        MaterialTheme.colorScheme.onSurfaceVariant
++                                    }
++                                )
++                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                                    if (backgroundScreenStatus.phase == VirtualScreenManager.Phase.NEED_PERMISSION) {
++                                        OutlinedButton(onClick = { viewModel.requestBackgroundScreenPermission() }) {
++                                            Text("Beri izin Shizuku")
++                                        }
++                                    }
++                                    if (backgroundScreenStatus.phase == VirtualScreenManager.Phase.READY) {
++                                        OutlinedButton(onClick = { viewModel.stopBackgroundScreen() }) {
++                                            Text("Matikan layar latar")
++                                        }
++                                    } else {
++                                        OutlinedButton(
++                                            onClick = { viewModel.testBackgroundScreen() },
++                                            enabled = backgroundScreenStatus.phase != VirtualScreenManager.Phase.STARTING
++                                        ) {
++                                            Text("Uji nyalakan")
++                                        }
++                                    }
++                                    TextButton(onClick = { viewModel.refreshBackgroundScreenStatus() }) {
++                                        Text("Cek ulang")
++                                    }
++                                }
++                            }
++                        }
++                    }
++
+                     // Local MCP HTTP Server Card
+                     Surface(
+                         shape = RoundedCornerShape(16.dp),
+diff --git a/app/src/test/java/com/example/ElementRefGuardTest.kt b/app/src/test/java/com/example/ElementRefGuardTest.kt
+new file mode 100644
+index 0000000..2ed86dc
+--- /dev/null
++++ b/app/src/test/java/com/example/ElementRefGuardTest.kt
+@@ -0,0 +1,55 @@
++package com.example
++
++import com.example.core.AgentToolCall
++import com.example.core.ExecutionSafetyMode
++import com.example.core.ScreenAwarenessTracker
++import com.example.core.ScreenPerceptionHelper
++import com.example.core.SensitiveActionGuard
++import com.example.core.TurnTrigger
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/**
++ * Memastikan ketukan dengan nomor elemen ("#n" / index) tetap diperiksa oleh SensitiveActionGuard,
++ * dan format snapshot bernomor tetap dikenali parser lama.
++ */
++class ElementRefGuardTest {
++
++    private val snapshot = """
++        Package aktif: com.shop.app | Layar: 1080x2400 px
++        - [1] [TextView] text="Keranjang" pos=(540,120)
++        - [2] [Button] text="Bayar Sekarang" id=btn_pay pos=(540,2200) [click]
++        - [3] [Button] text="Tambah ke wishlist" id=format_toolbar pos=(540,1800) [click]
++    """.trimIndent()
++
++    @Test
++    fun tapByHashRef_onPaymentButton_requiresConfirmation() {
++        val call = AgentToolCall("tap_node", mapOf("query" to "#2"))
++        val res = SensitiveActionGuard.inspectToolCall(call, snapshot, ExecutionSafetyMode.ASK_MODE, TurnTrigger.USER_TEXT)
++        assertTrue(res.requiresConfirmation)
++        assertEquals("FINANCIAL", res.category)
++    }
++
++    @Test
++    fun tapByIndexArg_onPaymentButton_requiresConfirmation() {
++        val call = AgentToolCall("tap_node", mapOf("index" to "2"))
++        val res = SensitiveActionGuard.inspectToolCall(call, snapshot, ExecutionSafetyMode.ASK_MODE, TurnTrigger.USER_TEXT)
++        assertTrue(res.requiresConfirmation)
++    }
++
++    @Test
++    fun tapByRef_onSafeButton_doesNotTriggerFromViewId() {
++        // id=format_toolbar tidak boleh memicu kata kunci destruktif "format".
++        val call = AgentToolCall("tap_node", mapOf("query" to "#3"))
++        val res = SensitiveActionGuard.inspectToolCall(call, snapshot, ExecutionSafetyMode.ASK_MODE, TurnTrigger.USER_TEXT)
++        assertFalse(res.requiresConfirmation)
++    }
++
++    @Test
++    fun numberedSnapshot_stillParsedByExistingHelpers() {
++        assertEquals(3, ScreenPerceptionHelper.countInteractiveLines(snapshot))
++        assertEquals("com.shop.app", ScreenAwarenessTracker.extractActivePackage(snapshot))
++    }
++}
+diff --git a/app/src/test/java/com/example/StepConditionsTest.kt b/app/src/test/java/com/example/StepConditionsTest.kt
+new file mode 100644
+index 0000000..ab77784
+--- /dev/null
++++ b/app/src/test/java/com/example/StepConditionsTest.kt
+@@ -0,0 +1,69 @@
++package com.example
++
++import com.example.core.AgentToolCall
++import com.example.core.ScreenProbe
++import com.example.core.StepCondition
++import com.example.core.StepConditions
++import kotlinx.coroutines.runBlocking
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++/** Syarat tunggu per aksi (konsep do_steps dari Mika). Waktu disimulasikan, tes berjalan instan. */
++class StepConditionsTest {
++
++    private class FakeScreen : ScreenProbe {
++        var now = 0L
++        val texts = mutableSetOf<String>()
++        var pkg = "com.android.launcher"
++        val events = mutableListOf<Pair<Long, () -> Unit>>()
++        private fun tick() {
++            events.filter { it.first <= now }.forEach { it.second() }
++            events.removeAll { it.first <= now }
++        }
++        override fun containsText(query: String): Boolean {
++            tick(); return texts.any { it.lowercase().contains(query.lowercase()) }
++        }
++        override fun activePackage(): String { tick(); return pkg }
++        override suspend fun awaitStable(maxWaitMs: Long) { now += 300 }
++        override suspend fun pause(ms: Long) { now += ms }
++    }
++
++    @Test
++    fun parse_and_strip() {
++        assertNull(StepConditions.parse(mapOf("query" to "#3")))
++        val c = StepConditions.parse(mapOf("expect" to "Chat|Chats", "timeout_s" to "3"))!!
++        assertEquals(listOf("Chat", "Chats"), c.expect)
++        assertEquals(3000L, c.timeoutMs)
++        assertEquals(20_000L, StepConditions.parse(mapOf("expect" to "x", "timeout_s" to "99"))!!.timeoutMs)
++        val stripped = StepConditions.strip(AgentToolCall("tap_node", mapOf("query" to "A", "expect" to "B")))
++        assertEquals(mapOf("query" to "A"), stripped.arguments)
++    }
++
++    @Test
++    fun waits_until_text_and_app_appear() = runBlocking {
++        val s = FakeScreen()
++        s.events += 1200L to { s.texts += "Chats"; s.pkg = "com.whatsapp" }
++        val out = StepConditions.await(StepCondition(expect = listOf("Chat"), expectApp = "whatsapp"), s) { s.now }
++        assertTrue(out.met)
++        assertTrue(out.waitedMs in 1200..1500)
++    }
++
++    @Test
++    fun times_out_when_text_never_appears() = runBlocking {
++        val s = FakeScreen()
++        val out = StepConditions.await(StepCondition(expect = listOf("Kirim"), timeoutMs = 3000), s) { s.now }
++        assertFalse(out.met)
++        assertTrue(out.waitedMs in 3000..3300)
++    }
++
++    @Test
++    fun expect_gone_waits_for_loading_to_disappear() = runBlocking {
++        val s = FakeScreen()
++        s.texts += "Memuat..."
++        s.events += 2000L to { s.texts.remove("Memuat...") }
++        assertTrue(StepConditions.await(StepCondition(expectGone = listOf("Memuat")), s) { s.now }.met)
++    }
++}
+diff --git a/docs/LAYAR-LATAR-BELAKANG.md b/docs/LAYAR-LATAR-BELAKANG.md
+new file mode 100644
+index 0000000..f53353e
+--- /dev/null
++++ b/docs/LAYAR-LATAR-BELAKANG.md
+@@ -0,0 +1,79 @@
++# Layar Latar Belakang (layar virtual) — panduan setup
++
++Fitur ini membuat A.S.U bisa mengerjakan tugas di **layar virtual yang tidak terlihat**. Kamu tetap bebas
++memakai HP (nonton, chat, main game) sementara A.S.U membuka aplikasi dan mengetuk-ngetik di layar itu.
++
++Cara kerjanya: aplikasi **Shizuku** menjalankan layanan kecil milik A.S.U dengan hak *shell* (sama seperti
++perintah ADB). Layanan itu membuat layar virtual, membuka aplikasi di sana, dan mengirim ketukan. A.S.U
++tetap membaca isi layar lewat Accessibility seperti biasa, hanya saja dari layar virtual.
++
++## Syarat
++
++- Android **11 atau lebih baru** (paling stabil di Android 13+).
++- Aplikasi **Shizuku** (Play Store atau GitHub RikkaApps/Shizuku).
++- Accessibility A.S.U sudah aktif, seperti biasa.
++
++## Langkah setup (sekali, ulangi bagian 2 setiap HP restart)
++
++1. **Pasang Shizuku.**
++2. **Jalankan Shizuku lewat Wireless debugging** (tanpa PC):
++   - Pengaturan → Tentang ponsel → ketuk *Nomor build* 7× untuk membuka Opsi pengembang.
++   - Opsi pengembang → nyalakan **Wireless debugging** (harus terhubung Wi-Fi).
++   - Buka Shizuku → *Mulai melalui Wireless debugging* → *Pairing* → ikuti petunjuk kode pairing
++     (notifikasi Shizuku menerima kode dari layar Wireless debugging).
++   - Tekan **Mulai**. Status Shizuku harus "berjalan".
++   - Alternatif dengan PC: `adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh`
++     (perintah persisnya tampil di aplikasi Shizuku).
++3. **Xiaomi/Redmi/POCO (MIUI/HyperOS):** di Opsi pengembang nyalakan juga
++   **USB debugging (Security settings)**. Tanpa ini ketukan ke layar virtual ditolak.
++4. Buka A.S.U → Pengaturan → nyalakan **Layar Latar Belakang (Shizuku)** → setujui dialog izin Shizuku.
++5. Tekan **Uji nyalakan**. Bila status menjadi "Layar latar belakang aktif (#angka)", fitur siap.
++   Tekan **Matikan layar latar** untuk menutupnya lagi.
++
++> Shizuku mode **root** bisa gagal membuat layar virtual (Android memeriksa paket pemanggil).
++> Bila status menyebut mode root, jalankan Shizuku lewat Wireless debugging/ADB.
++
++## Cara memakai
++
++Cukup minta lewat suara/teks, misalnya:
++
++- "Kerjakan di latar belakang: buka YouTube, cari lagu Dewa 19, simpan ke playlist."
++- "Tanpa mengganggu layarku, cek harga tiket di aplikasi KAI."
++
++Agen akan memanggil `switch_screen(background)`, membuka aplikasi di layar virtual, mengerjakan tugas,
++lalu menutup layar itu (`switch_screen(close)`). Kamu juga bisa bilang "kembali ke layar utama" untuk
++mengembalikan kontrol tanpa menutup aplikasinya.
++
++Layar virtual otomatis dimatikan setelah **10 menit** tidak dipakai.
++
++## Batasan yang perlu diketahui
++
++- **Aplikasi yang sedang terbuka di layar utama** bisa dipindah Android ke layar virtual saat dibuka
++  oleh agen (dan sebaliknya hilang dari layar utama). Tutup dulu bila tidak ingin begitu.
++- Di layar virtual **tidak ada launcher, status bar, atau tombol home**. Agen memakai `open_app`/`open_url`,
++  dan hanya tombol *back* yang berlaku. Notifikasi, pengaturan cepat, dan `system_control` tetap di layar utama.
++- Aplikasi bank/pembayaran dan layar password (FLAG_SECURE) bisa tampil **hitam** di tangkapan layar, atau
++  menolak berjalan di layar virtual. Pembacaan node Accessibility biasanya tetap jalan; bila tidak,
++  kerjakan di layar utama. Konfirmasi Ask Mode tetap muncul di layar utama.
++- `play_youtube` di layar latar membuka **hasil pencarian** YouTube (agen lalu mengetuk videonya);
++  `playstore_install` diganti dengan membuka halaman Play Store lewat `open_url`.
++- Seret-lepas (`drag_drop`) di layar latar hanya perkiraan (geser lambat).
++- Keyboard layar bisa muncul di layar utama saat agen mengetik; pengetikan sendiri memakai
++  `ACTION_SET_TEXT`, jadi tetap masuk ke kolom di layar virtual.
++- Saat layar HP mati/terkunci, sebagian ROM menjeda aplikasi di layar virtual. Paling aman layar tetap menyala.
++- Shizuku berhenti setiap HP restart (mode Wireless debugging) — jalankan lagi langkah 2.
++
++## Untuk pengembang
++
++| Bagian | File |
++|---|---|
++| Kontrak AIDL (tanpa metode shell bebas) | `app/src/main/aidl/com/example/device/vscreen/IAsuShellService.aidl` |
++| Layanan uid shell: buat display, `am start --display`, injeksi input, JPEG | `device/vscreen/AsuShellUserService.kt` |
++| Izin Shizuku, bind, start/stop, idle 10 menit, status untuk UI | `device/vscreen/VirtualScreenManager.kt` |
++| Pengalihan root/ketukan/geser/screenshot/event ke display virtual | `device/AndeeAccessibilityService.kt` |
++| Tool `switch_screen` + versi open_app/open_url/global_action di layar latar | `device/DeviceCommsController.kt` |
++| Toggle & kartu status | `ui/screens/PersonaAndPermissionsScreen.kt`, `ui/AndeeViewModel.kt`, `data/SettingsRepository.kt` |
++
++Gradle: `dev.rikka.shizuku:api` dan `:provider` 13.1.5, `buildFeatures.aidl = true`, provider
++`rikka.shizuku.ShizukuProvider` di manifest. Saat mengubah `AsuShellUserService`, naikkan `versionCode`
++agar Shizuku memulai ulang proses layanan versi lama.
+diff --git a/gradle/libs.versions.toml b/gradle/libs.versions.toml
+index 5c88dee..c5459b6 100644
+--- a/gradle/libs.versions.toml
++++ b/gradle/libs.versions.toml
+@@ -40,6 +40,7 @@ secretsGradlePlugin = "2.0.1"
+ googleServices = "4.5.0"
+ credentials = "1.5.0"
+ googleid = "1.1.1"
++shizuku = "13.1.5"
+ 
+ 
+ [libraries]
+@@ -94,7 +95,8 @@ firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
+ androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }
+ androidx-credentials-play-services = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }
+ googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
+-
++shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
++shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
+ 
+ [plugins]
+ android-application = { id = "com.android.application", version.ref = "agp" }

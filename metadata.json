@@ -1,0 +1,8 @@
+{
+  "name": "Remix A.S.U",
+  "description": "Personal AI device agent with modern Android accessibility automation, voice I/O, encrypted local vault, and expressive floating companion.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
