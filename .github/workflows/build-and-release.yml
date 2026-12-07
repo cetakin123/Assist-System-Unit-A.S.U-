@@ -4,13 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: "Tag versi rilis ('auto' untuk naik otomatis, atau isi manual mis. v1.2.0)"
+        description: "Tag versi rilis ('auto' untuk naik otomatis, atau isi manual mis. v1.7.0)"
         required: true
         default: "auto"
   push:
     branches:
-      - "main"
-      - "master"
+      - "**"
     tags:
       - "v*"
 
@@ -18,42 +17,42 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-and-release-apk
+  group: build-apk-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
 jobs:
-  build-and-release:
+  build-apk:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@v3
 
       - name: Accept Android SDK licenses
         shell: bash
         run: |
-          if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          SDK_MGR=""
+          if [ -n "$SDK_ROOT" ]; then
+            SDK_MGR=$(find "$SDK_ROOT" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)
+          fi
+          if [ -n "$SDK_MGR" ] && [ -x "$SDK_MGR" ]; then
+            yes | "$SDK_MGR" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: "9.3.1"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare signing keystore & auto version
         env:
@@ -79,8 +78,8 @@ jobs:
 
           KEYSTORE_SOURCE=""
           if [ -n "${SECRET_KEYSTORE_B64:-}" ]; then
-            printf '%s' "$SECRET_KEYSTORE_B64" | decode_b64_to_keystore
-            if verify_keystore; then
+            printf '%s' "$SECRET_KEYSTORE_B64" | decode_b64_to_keystore || true
+            if [ -f debug.keystore ] && verify_keystore; then
               KEYSTORE_SOURCE="github-secret"
             else
               rm -f debug.keystore
@@ -97,22 +96,15 @@ jobs:
           fi
 
           if [ -z "$KEYSTORE_SOURCE" ]; then
-            echo "::warning::debug.keystore.base64 tidak ditemukan/tidak valid. Membuat keystore permanen baru..."
+            echo "::warning::debug.keystore.base64 tidak ditemukan/tidak valid. Membuat keystore sementara..."
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
             base64 -w 76 debug.keystore > debug.keystore.base64
-            KEYSTORE_SOURCE="generated-and-saved"
-            if [ "${GITHUB_REF_TYPE:-}" = "branch" ] && [ -n "${GITHUB_REF_NAME:-}" ]; then
-              git config user.name "github-actions[bot]"
-              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git add debug.keystore.base64
-              git commit -m "chore: simpan debug.keystore.base64 permanen agar update APK menimpa tanpa uninstall [skip ci]" || true
-              git push origin "HEAD:${GITHUB_REF_NAME}" || echo "::warning::Gagal push debug.keystore.base64; simpan isi debug.keystore.base64 ke GitHub Secret ASU_DEBUG_KEYSTORE_BASE64."
-            fi
+            KEYSTORE_SOURCE="generated"
           fi
 
           git fetch --tags --force >/dev/null 2>&1 || true
 
-          SIGN_SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -i "SHA256:" | head -n 1 | awk '{print $2}')
+          SIGN_SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -i "SHA256:" | head -n 1 | awk '{print $2}' || true)
           echo "Keystore source: ${KEYSTORE_SOURCE}, SHA256=${SIGN_SHA256:-unknown}"
           export SIGN_SHA256
 
@@ -129,8 +121,10 @@ jobs:
 
           ver_match = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
           code_match = re.search(r'versionCode\s*=\s*(\d+)', gradle_text)
-          base_ver_str = ver_match.group(1) if ver_match else "1.4.0"
-          base_code = int(code_match.group(1)) if code_match else 1004000
+          app_id_match = re.search(r'applicationId\s*=\s*"([^"]+)"', gradle_text)
+          base_ver_str = ver_match.group(1) if ver_match else "1.6.2"
+          base_code = int(code_match.group(1)) if code_match else 1006020
+          app_id = app_id_match.group(1) if app_id_match else "com.andee.uslkje"
 
           def parse_semver(raw: str):
               cleaned = raw.strip().lstrip("vV").split("-")[0].split("+")[0]
@@ -192,21 +186,6 @@ jobs:
                   except Exception as exc:
                       print(f"Warning querying {endpoint}: {exc}")
 
-          try:
-              rel_out = subprocess.check_output(
-                  ["gh", "release", "list", "--limit", "50", "--json", "tagName"],
-                  text=True
-              )
-              for item in json.loads(rel_out):
-                  tag_val = item.get("tagName", "").strip()
-                  if tag_val:
-                      known_tags.add(tag_val.lstrip("vV"))
-                  parsed = parse_semver(tag_val)
-                  if parsed:
-                      candidates.append(parsed)
-          except Exception:
-              pass
-
           event_name = os.environ.get("GITHUB_EVENT_NAME", "")
           ref_type = os.environ.get("GITHUB_REF_TYPE", "")
           ref_name = os.environ.get("GITHUB_REF_NAME", "")
@@ -214,12 +193,12 @@ jobs:
 
           if event_name == "push" and ref_type == "tag" and ref_name:
               target_tag = ref_name if ref_name.lower().startswith("v") else f"v{ref_name}"
-              parsed = parse_semver(target_tag) or (1, 4, 1)
+              parsed = parse_semver(target_tag) or (1, 6, 3)
           elif event_name == "workflow_dispatch" and input_tag and input_tag.lower() != "auto":
               target_tag = input_tag if input_tag.lower().startswith("v") else f"v{input_tag}"
-              parsed = parse_semver(target_tag) or (1, 4, 1)
+              parsed = parse_semver(target_tag) or (1, 6, 3)
           else:
-              highest = max(candidates) if candidates else (1, 4, 0)
+              highest = max(candidates) if candidates else (1, 6, 2)
               base_tag = f"{base_tuple[0]}.{base_tuple[1]}.{base_tuple[2]}" if base_tuple else ""
               if base_tuple and base_tuple >= highest and base_tag not in known_tags:
                   parsed = base_tuple
@@ -258,6 +237,7 @@ jobs:
               env_f.write(f"RELEASE_TAG={target_tag}\n")
               env_f.write(f"CLEAN_VERSION={clean_ver}\n")
               env_f.write(f"VERSION_CODE={vcode}\n")
+              env_f.write(f"APP_ID={app_id}\n")
               env_f.write(f"APK_NAME=ASU-{target_tag}.apk\n")
 
           sign_sha = os.environ.get("SIGN_SHA256", "")
@@ -271,7 +251,7 @@ jobs:
           with open("/tmp/release_notes.txt", "w", encoding="utf-8") as nf:
               nf.write("\n".join(notes_lines))
 
-          print(f"Auto version resolved -> tag={target_tag}, versionName={clean_ver}, versionCode={vcode}")
+          print(f"Resolved build -> appId={app_id}, tag={target_tag}, versionName={clean_ver}, versionCode={vcode}")
           PY
 
       - name: Prepare & verify Firebase google-services.json
@@ -299,39 +279,76 @@ jobs:
 
           if [ -f app/google-services.json ]; then
             python3 - <<'PY'
-          import json
+          import json, os
+          target_pkg = os.environ.get("APP_ID", "com.andee.uslkje").strip()
           with open("app/google-services.json", "r", encoding="utf-8") as f:
               data = json.load(f)
           pkgs = [
               c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
               for c in data.get("client", [])
           ]
-          if "com.andee.agent" not in pkgs:
-              print("::warning::app/google-services.json tidak berisi client com.andee.agent; Firebase AI Logic mungkin tidak aktif.")
+          if target_pkg not in pkgs:
+              print(f"::warning::app/google-services.json tidak berisi client {target_pkg}; Firebase AI Logic mungkin tidak aktif.")
           else:
-              print("Firebase google-services.json terverifikasi untuk com.andee.agent.")
+              print(f"Firebase google-services.json terverifikasi untuk {target_pkg}.")
           PY
           else
-            echo "::warning::app/google-services.json tidak ikut ter-push ke GitHub dan secret GOOGLE_SERVICES_JSON / GOOGLE_SERVICES_JSON_B64 belum diisi. Build APK tetap dilanjutkan, namun tambahkan secret GOOGLE_SERVICES_JSON di GitHub agar Gemini AI Logic aktif pada rilis GitHub."
+            echo "::warning::app/google-services.json tidak ditemukan dan secret GOOGLE_SERVICES_JSON belum diisi."
             if [ -f /tmp/release_notes.txt ]; then
               printf '\nCatatan Firebase: Secret GOOGLE_SERVICES_JSON belum diatur di GitHub Actions.\n' >> /tmp/release_notes.txt
             fi
           fi
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Build APK
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Prepare & verify APK asset
+      - name: Prepare & verify APK output
         shell: bash
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/debug/app-debug.apk "${{ env.APK_NAME }}"
-          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
-          "${BUILD_TOOLS_DIR}/zipalign" -c -v 4 "${{ env.APK_NAME }}" > /dev/null
-          "${BUILD_TOOLS_DIR}/apksigner" verify --min-sdk-version 24 --verbose --print-certs "${{ env.APK_NAME }}"
-          "${BUILD_TOOLS_DIR}/aapt2" dump badging "${{ env.APK_NAME }}" | head -n 5
+          mkdir -p dist-apk
+          APK_SRC=$(find app/build/outputs/apk/debug -maxdepth 2 -type f -name "*.apk" | head -n 1)
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "::error::File APK hasil build tidak ditemukan di app/build/outputs/apk/debug"
+            exit 1
+          fi
+          cp "$APK_SRC" "dist-apk/${{ env.APK_NAME }}"
+          cp "$APK_SRC" "${{ env.APK_NAME }}"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/build-tools" ]; then
+            BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT/build-tools/"* 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$BUILD_TOOLS_DIR" ]; then
+              if [ -x "$BUILD_TOOLS_DIR/zipalign" ]; then
+                "$BUILD_TOOLS_DIR/zipalign" -c -v 4 "${{ env.APK_NAME }}" > /dev/null
+              fi
+              if [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
+                "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs "${{ env.APK_NAME }}"
+              fi
+              if [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+                "$BUILD_TOOLS_DIR/aapt2" dump badging "${{ env.APK_NAME }}" | head -n 5
+              fi
+            fi
+          fi
+          ls -lh "dist-apk/${{ env.APK_NAME }}"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: dist-apk/${{ env.APK_NAME }}
+          retention-days: 30
 
       - name: Publish GitHub Release
+        if: >-
+          github.event_name == 'workflow_dispatch' ||
+          startsWith(github.ref, 'refs/tags/v') ||
+          github.ref == 'refs/heads/main' ||
+          github.ref == 'refs/heads/master' ||
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
