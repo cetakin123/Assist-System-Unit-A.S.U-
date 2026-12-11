@@ -20,7 +20,9 @@ data class PermissionStatusSnapshot(
     val notificationsGranted: Boolean = false,
     val notificationListenerEnabled: Boolean = false,
     val bluetoothGranted: Boolean = true,
-    val canInstallPackages: Boolean = true
+    val canInstallPackages: Boolean = true,
+    val locationGranted: Boolean = false,
+    val gpsProviderEnabled: Boolean = false
 ) {
     val coreReadyCount: Int
         get() = listOf(
@@ -40,6 +42,19 @@ class PermissionsController(private val context: Context) {
     }
 
     fun readCurrentStatus(): PermissionStatusSnapshot {
+        val fineGranted = runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        val coarseGranted = runCatching {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+
         return PermissionStatusSnapshot(
             accessibilityEnabled = isAccessibilityEnabled(),
             overlayEnabled = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false),
@@ -74,8 +89,34 @@ class PermissionsController(private val context: Context) {
                 runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(true)
             } else {
                 true
-            }
+            },
+            locationGranted = fineGranted || coarseGranted,
+            gpsProviderEnabled = isLocationProviderEnabled()
         )
+    }
+
+    fun isLocationProviderEnabled(): Boolean {
+        return runCatching {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+                ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lm.isLocationEnabled
+            } else {
+                lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                    lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+            }
+        }.getOrDefault(false)
+    }
+
+    fun openLocationSettings() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            openAppInfoForRestrictedSettings()
+        }
     }
 
     fun isAccessibilityEnabled(): Boolean {

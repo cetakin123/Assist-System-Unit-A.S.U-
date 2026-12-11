@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.OpenInNew
@@ -74,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -101,14 +104,18 @@ import com.example.core.OrbCharacter
 import com.example.core.OrbMood
 import com.example.core.RecordedButtonCandidate
 import com.example.core.VoicePreset
+import com.example.data.AuthUiState
+import com.example.data.CloudSyncStatus
 import com.example.data.SettingsRepository
 import com.example.device.ButtonGestureProcessor
+import com.example.device.GpsSyncUiState
 import com.example.device.TimeLocationReferenceHelper
 import com.example.ui.AndeeViewModel
 import com.example.ui.GitHubUpdateUiState
-import com.example.ui.PostalLocationUiStatus
 import com.example.ui.SettingsBackupUiStatus
 import com.example.ui.components.AndeeOrbAvatar
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -121,6 +128,7 @@ fun PersonaAndPermissionsScreen(
     onRequestMicPermission: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onRequestBluetoothPermission: () -> Unit,
+    onRequestLocationPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -141,7 +149,11 @@ fun PersonaAndPermissionsScreen(
     val githubUpdateState by viewModel.githubUpdateState.collectAsStateWithLifecycle()
     val settingsBackupStatus by viewModel.settingsBackupStatus.collectAsStateWithLifecycle()
     val settingsImportRevision by viewModel.settingsImportRevision.collectAsStateWithLifecycle()
-    val postalLocationStatus by viewModel.postalLocationStatus.collectAsStateWithLifecycle()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
+    val cloudSyncStatus by viewModel.cloudSyncStatus.collectAsStateWithLifecycle()
+    val gpsSyncState by viewModel.gpsSyncState.collectAsStateWithLifecycle()
+    val activeProtectedPackage by viewModel.activeProtectedPackage.collectAsStateWithLifecycle()
+    val manualSafePaused by viewModel.manualSafePaused.collectAsStateWithLifecycle()
 
     var includeSensitiveInExport by rememberSaveable { mutableStateOf(false) }
     var refClockTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -181,9 +193,8 @@ fun PersonaAndPermissionsScreen(
     var behaviorInput by rememberSaveable { mutableStateOf("") }
     var personaDirty by rememberSaveable { mutableStateOf(false) }
 
-    var postalCodeInput by rememberSaveable { mutableStateOf("") }
-    var postalCountryInput by rememberSaveable { mutableStateOf("ID") }
-    var postalDirty by rememberSaveable { mutableStateOf(false) }
+    var customSensitiveInput by rememberSaveable { mutableStateOf("") }
+    var customSensitiveDirty by rememberSaveable { mutableStateOf(false) }
 
     var githubRepoInput by rememberSaveable { mutableStateOf("") }
     var githubTokenInput by rememberSaveable { mutableStateOf("") }
@@ -192,7 +203,7 @@ fun PersonaAndPermissionsScreen(
     LaunchedEffect(settingsImportRevision) {
         if (settingsImportRevision > 0) {
             personaDirty = false
-            postalDirty = false
+            customSensitiveDirty = false
             githubDirty = false
         }
     }
@@ -212,10 +223,9 @@ fun PersonaAndPermissionsScreen(
         }
     }
 
-    LaunchedEffect(settings.referencePostalCode, settings.referenceCountryCode, settingsImportRevision) {
-        if (!postalDirty) {
-            postalCodeInput = settings.referencePostalCode
-            postalCountryInput = settings.referenceCountryCode.ifBlank { "ID" }
+    LaunchedEffect(settings.customSensitivePackages, settingsImportRevision) {
+        if (!customSensitiveDirty) {
+            customSensitiveInput = settings.customSensitivePackages
         }
     }
 
@@ -570,7 +580,248 @@ fun PersonaAndPermissionsScreen(
             }
         }
 
-        // Section 2B: Pembaca Waktu & Lokasi Referensi Kode Pos (Tanpa GPS)
+        // Section 2A: Akun Google & Sinkronisasi Cloud Otomatis
+        item {
+            val signedInEmail = (authState as? AuthUiState.SignedIn)?.email
+                ?: runCatching { Firebase.auth.currentUser?.email }.getOrNull()
+                ?: "Akun Google Terhubung"
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudSync,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Akun Google & Sinkronisasi Lintas Perangkat",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = "Akun aktif: $signedInEmail",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    val syncText = when (val st = cloudSyncStatus) {
+                        CloudSyncStatus.Disconnected -> "Sinkronisasi cloud belum aktif."
+                        CloudSyncStatus.Syncing -> "Menyinkronkan ingatan, kebiasaan, skill, dan preferensi..."
+                        is CloudSyncStatus.Synced -> {
+                            val timeStr = remember(st.lastSyncedAtMs) {
+                                SimpleDateFormat("HH:mm:ss", Locale("id", "ID")).format(Date(st.lastSyncedAtMs))
+                            }
+                            "Tersinkron pukul $timeStr (${st.memoryCount} ingatan • ${st.skillCount} skill • ${st.taskCount} jadwal)"
+                        }
+                        is CloudSyncStatus.Error -> st.message
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = syncText,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { viewModel.triggerCloudSyncNow() },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("btn_cloud_sync_now")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Sinkronkan Sekarang")
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.signOut() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("btn_google_sign_out")
+                        ) {
+                            Icon(Icons.Filled.Logout, contentDescription = "Keluar akun Google", modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Keluar")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 2B: Mode Aman Perbankan & Anti-Bentrok Aksesibilitas
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Security,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Mode Aman Perbankan & Anti-Bentrok",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = "Otomatis menyembunyikan Floating Orb, menghapus overlay, melepas filter tombol, dan menjeda pembacaan layar saat m-banking / e-wallet dibuka.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Catatan sistem Android: Android tidak mengizinkan aplikasi non-root menyembunyikan status aktif Aksesibilitas dari daftar sistem. Mode ini mencegah bentrok di layar bank & menyediakan jeda 1-ketuk jika bank tetap memblokir Aksesibilitas aktif.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Proteksi Otomatis Saat Buka App Bank",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Berlaku untuk m-banking (BCA, Mandiri, BRI, BNI, SeaBank, Jago, Jenius), e-wallet, & aplikasi 2FA.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = settings.bankingSafeModeEnabled,
+                            onCheckedChange = { viewModel.setBankingSafeModeEnabled(it) },
+                            modifier = Modifier.testTag("switch_banking_safe_mode")
+                        )
+                    }
+
+                    val protectionBadge = when {
+                        manualSafePaused -> "Sedang dijeda sementara (Aksesibilitas dinonaktifkan agar aman membuka m-banking)."
+                        !activeProtectedPackage.isNullOrBlank() -> "App sensitif terdeteksi ($activeProtectedPackage) — Orb & pemindaian dijeda otomatis."
+                        settings.bankingSafeModeEnabled -> "Siaga memproteksi aplikasi perbankan."
+                        else -> "Mode Aman Perbankan sedang nonaktif."
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (manualSafePaused || !activeProtectedPackage.isNullOrBlank()) {
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = protectionBadge,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = customSensitiveInput,
+                        onValueChange = {
+                            customSensitiveInput = it
+                            customSensitiveDirty = true
+                        },
+                        label = { Text("Package App Tambahan (pisahkan koma)") },
+                        placeholder = { Text("Mis. com.bank.ku, id.app.finance") },
+                        singleLine = false,
+                        minLines = 1,
+                        maxLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_custom_sensitive_pkgs")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                customSensitiveDirty = false
+                                viewModel.setCustomSensitivePackages(customSensitiveInput)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("btn_save_custom_sensitive_pkgs")
+                        ) {
+                            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Simpan Daftar App")
+                        }
+                        if (manualSafePaused || !perms.accessibilityEnabled) {
+                            Button(
+                                onClick = { viewModel.resumeFromBankingPause() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("btn_resume_accessibility_bank")
+                            ) {
+                                Text("Aktifkan Ulang")
+                            }
+                        } else {
+                            Button(
+                                onClick = { viewModel.pauseAccessibilityForBanking() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("btn_pause_accessibility_bank")
+                            ) {
+                                Text("Jeda Aman Bank")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 2C: Pembaca Jam & Sinkronisasi Lokasi Otomatis via GPS
         item {
             val timeRef = remember(refClockTickMs, settings.referenceTimeZoneId) {
                 TimeLocationReferenceHelper.readCurrentTimeReference(settings.referenceTimeZoneId, refClockTickMs)
@@ -594,11 +845,11 @@ fun PersonaAndPermissionsScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Referensi Waktu & Lokasi (Kode Pos Non-GPS)",
+                                text = "Jam & Lokasi Otomatis (GPS)",
                                 style = MaterialTheme.typography.titleLarge
                             )
                             Text(
-                                text = "Acuan waktu & wilayah untuk A.S.U tanpa izin GPS. Otomatis disinkronkan ke Notebook agar A.S.U tidak mengulang pertanyaan lokasi.",
+                                text = "Saat GPS dinyalakan, A.S.U langsung menyinkronkan kota dan zona waktu untuk menyesuaikan jawaban dengan kondisimu saat itu.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -629,25 +880,25 @@ fun PersonaAndPermissionsScreen(
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
-                            if (settings.referencePostalCode.isNotBlank()) {
+                            if (settings.referenceLocationSummary.isNotBlank()) {
                                 val coordText = if (settings.referenceLatitude != null && settings.referenceLongitude != null) {
                                     " (${"%.4f".format(Locale.US, settings.referenceLatitude)}, ${"%.4f".format(Locale.US, settings.referenceLongitude)})"
                                 } else ""
                                 Text(
-                                    text = "Lokasi aktif: Kode Pos ${settings.referencePostalCode} — ${settings.referenceLocationSummary.ifBlank { "Tersimpan" }}$coordText",
+                                    text = "Lokasi terdeteksi: ${settings.referenceLocationSummary}$coordText",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (settings.referenceLocationSource.isNotBlank()) {
                                     Text(
-                                        text = "Sumber: ${settings.referenceLocationSource} • Tanpa GPS",
+                                        text = "Sumber: ${settings.referenceLocationSource}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             } else {
                                 Text(
-                                    text = "Belum ada kode pos tersimpan. Isi di bawah atau cukup ketik kode pos kamu saat mengobrol dengan A.S.U.",
+                                    text = "Belum ada lokasi GPS tersinkron. Izinkan lokasi dan nyalakan GPS agar A.S.U mendeteksi posisimu secara otomatis.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -657,67 +908,39 @@ fun PersonaAndPermissionsScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = postalCodeInput,
-                            onValueChange = {
-                                postalCodeInput = it
-                                postalDirty = true
-                                viewModel.clearPostalLocationStatus()
-                            },
-                            label = { Text("Kode Pos") },
-                            placeholder = { Text("Mis. 40115") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(2f)
-                                .testTag("input_postal_code")
-                        )
-                        OutlinedTextField(
-                            value = postalCountryInput,
-                            onValueChange = {
-                                postalCountryInput = it.uppercase(Locale.US).take(4)
-                                postalDirty = true
-                                viewModel.clearPostalLocationStatus()
-                            },
-                            label = { Text("Negara") },
-                            placeholder = { Text("ID") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("input_postal_country")
-                        )
-                    }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf("ID", "MY", "SG", "JP", "US").forEach { code ->
-                            FilterChip(
-                                selected = postalCountryInput.equals(code, ignoreCase = true),
-                                onClick = {
-                                    postalCountryInput = code
-                                    postalDirty = true
-                                    viewModel.clearPostalLocationStatus()
-                                },
-                                label = { Text(code) }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Deteksi Lokasi Otomatis Saat GPS Nyala",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "Perbarui wilayah otomatis setiap GPS diaktifkan.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Switch(
+                            checked = settings.gpsAutoLocationEnabled,
+                            onCheckedChange = { viewModel.setGpsAutoLocationEnabled(it) },
+                            modifier = Modifier.testTag("switch_gps_auto_location")
+                        )
                     }
 
-                    when (val pStatus = postalLocationStatus) {
-                        PostalLocationUiStatus.Idle -> Unit
-                        PostalLocationUiStatus.Resolving -> {
+                    when (val gState = gpsSyncState) {
+                        GpsSyncUiState.Idle -> Unit
+                        GpsSyncUiState.Detecting -> {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Text("Mendeteksi wilayah dari kode pos...", style = MaterialTheme.typography.bodySmall)
+                                Text("Membaca lokasi GPS perangkat...", style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        is PostalLocationUiStatus.Success -> {
+                        is GpsSyncUiState.Ready -> {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
@@ -729,13 +952,13 @@ fun PersonaAndPermissionsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
-                                    Text(pStatus.message, style = MaterialTheme.typography.bodySmall)
+                                    Text("Lokasi GPS aktif: ${gState.summary}", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
-                        is PostalLocationUiStatus.Error -> {
+                        is GpsSyncUiState.GpsOffOrDenied -> {
                             Text(
-                                text = pStatus.message,
+                                text = gState.reason,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -746,31 +969,38 @@ fun PersonaAndPermissionsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (!perms.locationGranted) {
+                            Button(
+                                onClick = onRequestLocationPermission,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("btn_grant_gps_location")
+                            ) {
+                                Text("Izinkan Lokasi")
+                            }
+                        } else if (!perms.gpsProviderEnabled) {
+                            OutlinedButton(
+                                onClick = { viewModel.permissionsController.openLocationSettings() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("btn_open_gps_settings")
+                            ) {
+                                Text("Nyalakan GPS")
+                            }
+                        }
                         Button(
-                            onClick = {
-                                postalDirty = false
-                                viewModel.savePostalLocationReference(postalCodeInput, postalCountryInput)
-                            },
-                            enabled = postalLocationStatus !is PostalLocationUiStatus.Resolving,
+                            onClick = { viewModel.syncGpsLocationNow() },
+                            enabled = gpsSyncState !is GpsSyncUiState.Detecting,
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("btn_save_postal_location")
+                                .minimumInteractiveComponentSize()
+                                .testTag("btn_sync_gps_now")
                         ) {
-                            Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
-                            Text("Simpan & Deteksi Lokasi")
-                        }
-                        if (settings.referencePostalCode.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    postalDirty = false
-                                    postalCodeInput = ""
-                                    viewModel.clearPostalLocationReference()
-                                },
-                                modifier = Modifier.testTag("btn_clear_postal_location")
-                            ) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Hapus lokasi kode pos", modifier = Modifier.size(18.dp))
-                            }
+                            Text("Sinkronkan GPS")
                         }
                     }
                 }

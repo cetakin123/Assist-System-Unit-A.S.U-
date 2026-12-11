@@ -19,10 +19,12 @@ import com.example.core.VoicePreset
 import com.example.data.AgentSkillEntity
 import com.example.data.AndeeRepository
 import com.example.data.AndeeSettings
+import com.example.data.CloudSyncRepository
 import com.example.data.SettingsBackupCodec
 import com.example.data.SettingsRepository
 import com.example.device.FloatingOrbService
 import com.example.device.GitHubAppUpdater
+import com.example.device.SensitiveAppGuard
 import com.example.device.TimeLocationReferenceHelper
 import com.example.device.VoiceEngine
 import com.squareup.moshi.Moshi
@@ -1386,21 +1388,24 @@ class ExampleUnitTest {
 
     @Test
     fun timeLocationReference_systemBlockAndAntiRepeatAutoLearningWorkTogether() {
-        val withPostal = AndeeSettings(
+        val withLocation = AndeeSettings(
             referencePostalCode = "40115",
             referenceCountryCode = "ID",
             referenceLocationSummary = "Coblong, Bandung, Jawa Barat, Indonesia",
             referenceTimeZoneId = "Asia/Jakarta",
             referenceLatitude = -6.8915,
             referenceLongitude = 107.6107,
-            referenceLocationSource = "Kode Pos Online (OSM)"
+            referenceLocationSource = "GPS Otomatis (Fused)"
         )
-        val block = TimeLocationReferenceHelper.buildSystemReferenceBlock(withPostal)
-        assertTrue(block.contains("40115"))
+        val block = TimeLocationReferenceHelper.buildSystemReferenceBlock(withLocation)
+        assertTrue(block.contains("Lokasi Pengguna Saat Ini"))
         assertTrue(block.contains("Coblong, Bandung"))
-        assertTrue(block.contains("Non-GPS"))
+        assertTrue(block.contains("GPS Otomatis"))
 
-        val backupJson = SettingsBackupCodec.encodeToJson(withPostal)
+        val emptyBlock = TimeLocationReferenceHelper.buildSystemReferenceBlock(AndeeSettings())
+        assertTrue(emptyBlock.contains("Belum terdeteksi"))
+
+        val backupJson = SettingsBackupCodec.encodeToJson(withLocation)
         val decoded = SettingsBackupCodec.decodeFromJson(backupJson).getOrThrow()
         assertEquals("40115", decoded.settings.referencePostalCode)
         assertEquals("Coblong, Bandung, Jawa Barat, Indonesia", decoded.settings.referenceLocationSummary)
@@ -1563,6 +1568,58 @@ class ExampleUnitTest {
         assertFalse(SettingsRepository.isLikelyChatModel("text-embedding-3-small"))
         assertFalse(SettingsRepository.isLikelyChatModel("dall-e-3"))
         assertFalse(SettingsRepository.isLikelyChatModel("babbage-002"))
+    }
+
+    @Test
+    fun sensitiveAppGuard_detectsBankingEwalletCustomPackagesAndSafeModeToggle() {
+        SensitiveAppGuard.setManualSafePaused(false)
+        assertTrue(SensitiveAppGuard.isSensitivePackage("com.bca.mybca"))
+        assertTrue(SensitiveAppGuard.isSensitivePackage("id.bmri.livin"))
+        assertTrue(SensitiveAppGuard.isSensitivePackage("id.co.bri.brimo"))
+        assertTrue(SensitiveAppGuard.isSensitivePackage("id.dana"))
+        assertFalse(SensitiveAppGuard.isSensitivePackage("com.whatsapp"))
+        assertFalse(SensitiveAppGuard.isSensitivePackage("com.andee.uslkje"))
+
+        assertTrue(
+            SensitiveAppGuard.isSensitivePackage(
+                packageName = "com.example.custombank",
+                customSensitivePackages = "com.example.custombank, id.custom.wallet"
+            )
+        )
+
+        val enabledSettings = AndeeSettings(bankingSafeModeEnabled = true)
+        assertTrue(SensitiveAppGuard.updateForegroundPackage("com.bca.mybca", enabledSettings))
+        assertEquals("com.bca.mybca", SensitiveAppGuard.activeProtectedPackage.value)
+        assertTrue(SensitiveAppGuard.isProtectionCurrentlyActive(enabledSettings))
+
+        val disabledSettings = AndeeSettings(bankingSafeModeEnabled = false)
+        assertFalse(SensitiveAppGuard.updateForegroundPackage("com.bca.mybca", disabledSettings))
+        assertNull(SensitiveAppGuard.activeProtectedPackage.value)
+    }
+
+    @Test
+    fun cloudSync_deterministicDocIdIsStableAndFirestoreSafe() {
+        val id1 = CloudSyncRepository.makeDeterministicDocId("mem", "  Kebiasaan Kopi Pagi  ")
+        val id2 = CloudSyncRepository.makeDeterministicDocId("mem", "kebiasaan kopi pagi")
+        assertEquals(id1, id2)
+        assertTrue(id1.length in 1..128)
+        assertTrue(id1.matches(Regex("^[a-zA-Z0-9_.-]+$")))
+    }
+
+    @Test
+    fun settingsBackupCodec_roundTripsBankingSafeGpsAndSetupFlags() {
+        val original = AndeeSettings(
+            firstSetupCompleted = true,
+            bankingSafeModeEnabled = false,
+            gpsAutoLocationEnabled = true,
+            customSensitivePackages = "com.custom.bank,id.finance.app"
+        )
+        val json = SettingsBackupCodec.encodeToJson(original)
+        val decoded = SettingsBackupCodec.decodeFromJson(json).getOrThrow()
+        assertTrue(decoded.settings.firstSetupCompleted)
+        assertFalse(decoded.settings.bankingSafeModeEnabled)
+        assertTrue(decoded.settings.gpsAutoLocationEnabled)
+        assertEquals("com.custom.bank,id.finance.app", decoded.settings.customSensitivePackages)
     }
 }
 

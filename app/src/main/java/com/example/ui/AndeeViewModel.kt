@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,6 +26,8 @@ import com.example.core.TurnTrigger
 import com.example.core.VoicePreset
 import com.example.data.AgentSkillEntity
 import com.example.data.AndeeSettings
+import com.example.data.AuthUiState
+import com.example.data.CloudSyncStatus
 import com.example.data.MemoryNoteEntity
 import com.example.data.ScheduledTaskEntity
 import com.example.data.SettingsBackupCodec
@@ -37,14 +40,19 @@ import com.example.device.AppLaunchResult
 import com.example.device.AppLauncherHelper
 import com.example.device.BluetoothMicStatus
 import com.example.device.DetectedNotification
+import com.example.device.DeviceLocationSyncHelper
 import com.example.device.FloatingOrbService
 import com.example.device.GitHubAppUpdater
 import com.example.device.GitHubReleaseInfo
 import com.example.device.GitHubRepoSummary
+import com.example.device.GpsSyncUiState
 import com.example.device.InstalledAppInfo
 import com.example.device.NotificationActionHub
 import com.example.device.PermissionStatusSnapshot
+import com.example.device.SensitiveAppGuard
 import com.example.device.TtsVoiceInfo
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -110,6 +118,11 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
     val screenOverlayState: StateFlow<ScreenControlOverlayState> = orchestrator.screenOverlayState
     val learningState: StateFlow<SkillLearningState> = orchestrator.learningState
     val geminiLiveState: StateFlow<GeminiLiveUiState> = AndeeRuntime.geminiLiveEngine.uiState
+    val authState: StateFlow<AuthUiState> = AndeeRuntime.googleAuthManager.authState
+    val cloudSyncStatus: StateFlow<CloudSyncStatus> = AndeeRuntime.cloudSyncRepository.status
+    val gpsSyncState: StateFlow<GpsSyncUiState> = DeviceLocationSyncHelper.gpsSyncState
+    val activeProtectedPackage: StateFlow<String?> = SensitiveAppGuard.activeProtectedPackage
+    val manualSafePaused: StateFlow<Boolean> = SensitiveAppGuard.manualSafePaused
 
     val memories: StateFlow<List<MemoryNoteEntity>> = repository.memories
         .catch { emit(emptyList()) }
@@ -171,10 +184,6 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _settingsImportRevision = MutableStateFlow(0)
     val settingsImportRevision: StateFlow<Int> = _settingsImportRevision
-
-    private val _postalLocationStatus =
-        MutableStateFlow<PostalLocationUiStatus>(PostalLocationUiStatus.Idle)
-    val postalLocationStatus: StateFlow<PostalLocationUiStatus> = _postalLocationStatus
 
     init {
         viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
@@ -362,44 +371,114 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun clearPostalLocationStatus() {
-        _postalLocationStatus.value = PostalLocationUiStatus.Idle
+    fun refreshAuthUser() {
+        AndeeRuntime.googleAuthManager.refreshCurrentUser()
     }
 
-    fun savePostalLocationReference(postalCode: String, countryCode: String = "ID") {
-        val cleanPostal = postalCode.trim()
-        if (cleanPostal.isBlank()) {
-            _postalLocationStatus.value = PostalLocationUiStatus.Error("Masukkan kode pos terlebih dahulu.")
-            return
-        }
+    fun attemptAutoSignIn(activityContext: Context) {
         viewModelScope.launch {
-            _postalLocationStatus.value = PostalLocationUiStatus.Resolving
-            val result = AndeeRuntime.resolveAndSavePostalLocationReference(
-                postalCode = cleanPostal,
-                countryCode = countryCode
-            )
-            result.fold(
-                onSuccess = { loc ->
-                    _postalLocationStatus.value = PostalLocationUiStatus.Success(
-                        "Tersimpan (Non-GPS): ${loc.postalCode} — ${loc.displaySummary} [${loc.sourceLabel}]"
-                    )
-                },
-                onFailure = { err ->
-                    _postalLocationStatus.value = PostalLocationUiStatus.Error(
-                        err.localizedMessage ?: "Gagal menyelesaikan kode pos '$cleanPostal'."
-                    )
+            val res = AndeeRuntime.googleAuthManager.attemptAutoSignIn(activityContext)
+            res.getOrNull()?.let { user ->
+                AndeeRuntime.startCloudSyncForUser(user.uid)
+            }
+        }
+    }
+
+    fun signInWithGoogle(activityContext: Context) {
+        viewModelScope.launch {
+            val res = AndeeRuntime.googleAuthManager.signInWithGoogle(activityContext)
+            res.getOrNull()?.let { user ->
+                AndeeRuntime.startCloudSyncForUser(user.uid)
+                if (settings.value.gpsAutoLocationEnabled) {
+                    launch(Dispatchers.IO + bgExceptionHandler) {
+                        AndeeRuntime.syncGpsLocationIfAvailable()
+                    }
                 }
-            )
+            }
         }
     }
 
-    fun clearPostalLocationReference() {
+    fun signOut() {
         viewModelScope.launch {
-            settingsRepo.clearPostalLocationReference()
-            _postalLocationStatus.value = PostalLocationUiStatus.Success(
-                "Referensi lokasi kode pos dihapus."
-            )
+            AndeeRuntime.googleAuthManager.signOut {
+                AndeeRuntime.stopCloudSync()
+            }
         }
+    }
+
+    fun finishFirstSetup(agentName: String, userCallName: String) {
+        viewModelScope.launch {
+            val current = settings.value
+            settingsRepo.setPersonalization(
+                agentCallName = agentName,
+                userCallName = userCallName,
+                languageStyle = current.languageStyle,
+                behaviorPersonality = current.behaviorPersonality
+            )
+            settingsRepo.setFirstSetupCompleted(true)
+            val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+            if (uid != null) {
+                AndeeRuntime.startCloudSyncForUser(uid)
+                AndeeRuntime.cloudSyncRepository.pushPreferencesNow()
+            }
+            if (current.gpsAutoLocationEnabled && DeviceLocationSyncHelper.hasLocationPermission(getApplication())) {
+                launch(Dispatchers.IO + bgExceptionHandler) {
+                    AndeeRuntime.syncGpsLocationIfAvailable()
+                }
+            }
+        }
+    }
+
+    fun triggerCloudSyncNow() {
+        AndeeRuntime.cloudSyncRepository.triggerManualSync()
+    }
+
+    fun syncGpsLocationNow() {
+        viewModelScope.launch(Dispatchers.IO + bgExceptionHandler) {
+            permissionsController.refresh()
+            AndeeRuntime.syncGpsLocationIfAvailable()
+        }
+    }
+
+    fun setBankingSafeModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.setBankingSafeModeEnabled(enabled)
+            if (!enabled) {
+                SensitiveAppGuard.setManualSafePaused(false)
+                FloatingOrbService.setTemporarilyHiddenForSensitiveApp(false)
+            }
+        }
+    }
+
+    fun setGpsAutoLocationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.setGpsAutoLocationEnabled(enabled)
+            if (enabled && DeviceLocationSyncHelper.hasLocationPermission(getApplication())) {
+                launch(Dispatchers.IO + bgExceptionHandler) {
+                    AndeeRuntime.syncGpsLocationIfAvailable()
+                }
+            }
+        }
+    }
+
+    fun setCustomSensitivePackages(raw: String) {
+        viewModelScope.launch {
+            settingsRepo.setCustomSensitivePackages(raw)
+        }
+    }
+
+    fun pauseAccessibilityForBanking() {
+        AndeeAccessibilityService.pauseAndDisableForBankingSafeMode()
+        permissionsController.refresh()
+    }
+
+    fun resumeFromBankingPause() {
+        SensitiveAppGuard.setManualSafePaused(false)
+        FloatingOrbService.setTemporarilyHiddenForSensitiveApp(false)
+        if (!permissionsController.isAccessibilityEnabled()) {
+            permissionsController.openAccessibilitySetupActivity()
+        }
+        permissionsController.refresh()
     }
 
     fun setVolumeShortcutEnabled(enabled: Boolean) {
@@ -905,7 +984,14 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteMemory(id: Long) {
-        viewModelScope.launch { repository.deleteMemory(id) }
+        viewModelScope.launch {
+            val title = memories.value.firstOrNull { it.id == id }?.title
+                ?: repository.getAllMemoriesSnapshot().firstOrNull { it.id == id }?.title
+            repository.deleteMemory(id)
+            if (!title.isNullOrBlank()) {
+                AndeeRuntime.cloudSyncRepository.deleteMemoryByTitle(title)
+            }
+        }
     }
 
     fun saveVaultSecret(label: String, accountHint: String, secret: String) {
@@ -925,7 +1011,14 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteScheduledTask(id: Long) {
-        viewModelScope.launch { repository.deleteScheduledTask(id) }
+        viewModelScope.launch {
+            val title = scheduledTasks.value.firstOrNull { it.id == id }?.title
+                ?: repository.getAllScheduledTasksSnapshot().firstOrNull { it.id == id }?.title
+            repository.deleteScheduledTask(id)
+            if (!title.isNullOrBlank()) {
+                AndeeRuntime.cloudSyncRepository.deleteScheduledTaskByTitle(title)
+            }
+        }
     }
 
     fun setExecutionSafetyMode(mode: ExecutionSafetyMode) {
@@ -980,7 +1073,14 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteSkill(id: Long) {
-        viewModelScope.launch { repository.deleteSkill(id) }
+        viewModelScope.launch {
+            val name = skills.value.firstOrNull { it.id == id }?.name
+                ?: repository.getAllSkillsSnapshot().firstOrNull { it.id == id }?.name
+            repository.deleteSkill(id)
+            if (!name.isNullOrBlank()) {
+                AndeeRuntime.cloudSyncRepository.deleteSkillByName(name)
+            }
+        }
     }
 
     fun runSkill(skill: AgentSkillEntity) {
@@ -1114,13 +1214,6 @@ sealed interface SettingsBackupUiStatus {
     data class Working(val message: String) : SettingsBackupUiStatus
     data class Success(val message: String) : SettingsBackupUiStatus
     data class Error(val message: String) : SettingsBackupUiStatus
-}
-
-sealed interface PostalLocationUiStatus {
-    data object Idle : PostalLocationUiStatus
-    data object Resolving : PostalLocationUiStatus
-    data class Success(val message: String) : PostalLocationUiStatus
-    data class Error(val message: String) : PostalLocationUiStatus
 }
 
 sealed interface CustomEndpointUiStatus {

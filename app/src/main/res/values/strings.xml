@@ -24,4 +24,13 @@
     <string name="live_face_unmute_desc">Aktifkan kembali mikrofon</string>
     <string name="live_face_hint_active">Gemini Live aktif • Bicara langsung atau ketuk layar untuk arahkan mata</string>
     <string name="live_face_hint_idle">Ketuk Mulai Live untuk ngobrol langsung dengan mesin Gemini di balik wajah A.S.U</string>
+    <string name="setup_title">Selamat Datang di A.S.U</string>
+    <string name="setup_subtitle">Satu asisten di semua perangkat Anda — ingatan, kebiasaan, skill, dan mode suara tersinkron otomatis lewat akun Google.</string>
+    <string name="setup_sign_in_google">Masuk dengan Google</string>
+    <string name="setup_sync_badge">Sinkronisasi Cloud &amp; A.S.U Live Siap</string>
+    <string name="orb_quick_live_label">Live</string>
+    <string name="orb_quick_live_desc">Pindah cepat ke mode A.S.U Live</string>
+    <string name="live_switch_to_orb_desc">Pindah ke mode Floating Orb</string>
+    <string name="banking_safe_mode_title">Mode Aman Perbankan &amp; Anti-Bentrok</string>
+    <string name="gps_location_title">Referensi Waktu &amp; Lokasi Otomatis (GPS)</string>
 </resources>

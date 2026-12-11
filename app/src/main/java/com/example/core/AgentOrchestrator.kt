@@ -1251,16 +1251,67 @@ class AgentOrchestrator(
                 cleanPrompt = cleanPrompt,
                 trigger = trigger,
                 manualSkillId = manualSkillId,
-                skillTargetPackage = skillTargetPackage
+                skillTargetPackage = skillTargetPackage,
+                suppressVoiceAndFollowUp = false
             )
         }
+    }
+
+    suspend fun submitTurnAndAwait(
+        userPrompt: String,
+        trigger: TurnTrigger = TurnTrigger.USER_VOICE
+    ): Result<String> {
+        val cleanPrompt = userPrompt.trim()
+        if (cleanPrompt.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Instruksi untuk mode Orb kosong."))
+        }
+        val currentSettings = settingsFlow.value
+        if (currentSettings.sleepModeEnabled) {
+            return Result.failure(IllegalStateException("${currentSettings.agentCallName} sedang dalam Mode Tidur / Nonaktif."))
+        }
+
+        val deferred = CompletableDeferred<Result<String>>()
+        postTaskSessionToken++
+        followUpListenJob?.cancel()
+        micCountdownJob?.cancel()
+        overlayAutoDismissJob?.cancel()
+        activeRunJob?.cancel()
+        AndeeAccessibilityService.instance?.stopVoiceCommandCapture()
+        voiceEngine.stopListening()
+        voiceEngine.stopSpeaking()
+
+        val job = scope.launch {
+            try {
+                val res = executeTurnInternal(
+                    cleanPrompt = cleanPrompt,
+                    trigger = trigger,
+                    manualSkillId = null,
+                    skillTargetPackage = null,
+                    suppressVoiceAndFollowUp = true
+                )
+                deferred.complete(res)
+            } catch (c: CancellationException) {
+                deferred.complete(Result.failure(c))
+                throw c
+            } catch (t: Throwable) {
+                deferred.complete(Result.failure(t))
+            }
+        }
+        activeRunJob = job
+        job.invokeOnCompletion { err ->
+            if (!deferred.isCompleted) {
+                deferred.complete(Result.failure(err ?: IllegalStateException("Tugas mode Orb dibatalkan.")))
+            }
+        }
+        return deferred.await()
     }
 
     private suspend fun executeTurnInternal(
         cleanPrompt: String,
         trigger: TurnTrigger,
         manualSkillId: Long? = null,
-        skillTargetPackage: String? = null
+        skillTargetPackage: String? = null,
+        suppressVoiceAndFollowUp: Boolean = false
     ): Result<String> {
         _isRunning.value = true
         _currentMood.value = OrbMood.THINKING
@@ -1344,7 +1395,8 @@ class AgentOrchestrator(
                     detail = replyText,
                     status = "OK"
                 )
-                val shouldFollowUpHeadset = trigger != TurnTrigger.HEARTBEAT_TASK &&
+                val shouldFollowUpHeadset = !suppressVoiceAndFollowUp &&
+                    trigger != TurnTrigger.HEARTBEAT_TASK &&
                     trigger != TurnTrigger.NOTIFICATION_EVENT &&
                     settings.continuousFollowUpConfirmEnabled &&
                     pendingConfirmationDeferred == null
@@ -1357,7 +1409,7 @@ class AgentOrchestrator(
                         spokenSummary = replyText,
                         settings = settings
                     )
-                } else if (shouldSpeakRepliesNow(settings)) {
+                } else if (!suppressVoiceAndFollowUp && shouldSpeakRepliesNow(settings)) {
                     _currentMood.value = OrbMood.SPEAKING
                     voiceEngine.speak(
                         text = replyText,
@@ -2044,7 +2096,8 @@ class AgentOrchestrator(
                 }
             }
 
-            val shouldConfirmFollowUp = trigger != TurnTrigger.HEARTBEAT_TASK &&
+            val shouldConfirmFollowUp = !suppressVoiceAndFollowUp &&
+                trigger != TurnTrigger.HEARTBEAT_TASK &&
                 trigger != TurnTrigger.NOTIFICATION_EVENT &&
                 settings.continuousFollowUpConfirmEnabled &&
                 pendingConfirmationDeferred == null
@@ -2067,7 +2120,8 @@ class AgentOrchestrator(
                 )
             } else {
                 _screenOverlayState.value = ScreenControlOverlayState.Hidden
-                if (shouldSpeakRepliesNow(settings) &&
+                if (!suppressVoiceAndFollowUp &&
+                    shouldSpeakRepliesNow(settings) &&
                     trigger != TurnTrigger.HEARTBEAT_TASK
                 ) {
                     _currentMood.value = OrbMood.SPEAKING

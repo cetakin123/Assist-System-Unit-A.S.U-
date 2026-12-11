@@ -100,6 +100,21 @@ class AndeeAccessibilityService : AccessibilityService(),
 
         private val _voiceRmsLevel = MutableStateFlow(0f)
         val voiceRmsLevel: StateFlow<Float> = _voiceRmsLevel.asStateFlow()
+
+        fun pauseAndDisableForBankingSafeMode(): Boolean {
+            SensitiveAppGuard.setManualSafePaused(true)
+            FloatingOrbService.setTemporarilyHiddenForSensitiveApp(true)
+            val svc = instance ?: return false
+            svc.detachScreenControlOverlays()
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                runCatching {
+                    svc.disableSelf()
+                    true
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -165,15 +180,13 @@ class AndeeAccessibilityService : AccessibilityService(),
         super.onServiceConnected()
         instance = this
         _isConnected.value = true
+        SensitiveAppGuard.setManualSafePaused(false)
         runCatching { AndeeRuntime.ensureInitialized(applicationContext) }
         runCatching { AndeeRuntime.permissionsController.refresh() }
-        runCatching {
-            val info = serviceInfo
-            if (info != null && (info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS) == 0) {
-                info.flags = info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
-                serviceInfo = info
-            }
-        }
+        updateServiceFlagsForSafety(
+            safeModePaused = SensitiveAppGuard.isProtectionCurrentlyActive(AndeeRuntime.settingsState.value),
+            shortcutEnabled = AndeeRuntime.settingsState.value.volumeShortcutEnabled
+        )
         if (lifecycleRegistry.currentState == Lifecycle.State.CREATED) {
             runCatching {
                 lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
@@ -192,10 +205,35 @@ class AndeeAccessibilityService : AccessibilityService(),
         }
     }
 
+    private fun updateServiceFlagsForSafety(safeModePaused: Boolean, shortcutEnabled: Boolean) {
+        runCatching {
+            val info = serviceInfo ?: return
+            var nextFlags = info.flags
+            val wantKeyFilter = !safeModePaused && shortcutEnabled
+            nextFlags = if (wantKeyFilter) {
+                nextFlags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            } else {
+                nextFlags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+            }
+            nextFlags = if (safeModePaused) {
+                nextFlags and AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS.inv()
+            } else {
+                nextFlags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            }
+            if (nextFlags != info.flags) {
+                info.flags = nextFlags
+                serviceInfo = info
+            }
+        }
+    }
+
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event == null) return false
         return runCatching {
             AndeeRuntime.ensureInitialized(applicationContext)
+            if (SensitiveAppGuard.isProtectionCurrentlyActive(AndeeRuntime.settingsState.value)) {
+                return false
+            }
             AndeeRuntime.headsetAndButtonManager.handleKeyEvent(event, KeyInputSource.ACCESSIBILITY)
         }.getOrDefault(false)
     }
@@ -205,6 +243,25 @@ class AndeeAccessibilityService : AccessibilityService(),
         val pkg = event.packageName?.toString().orEmpty()
         if (pkg.isNotBlank() && pkg != packageName) {
             _lastActivePackage.value = pkg
+            runCatching {
+                AndeeRuntime.ensureInitialized(applicationContext)
+                val settings = AndeeRuntime.settingsState.value
+                val wasProtected = SensitiveAppGuard.isProtectionCurrentlyActive(settings)
+                val enteredProtected = SensitiveAppGuard.updateForegroundPackage(pkg, settings)
+                val nowProtected = SensitiveAppGuard.isProtectionCurrentlyActive(settings)
+                if (wasProtected != nowProtected || enteredProtected) {
+                    FloatingOrbService.setTemporarilyHiddenForSensitiveApp(nowProtected)
+                    updateServiceFlagsForSafety(nowProtected, settings.volumeShortcutEnabled)
+                    if (nowProtected) {
+                        detachScreenControlOverlays()
+                    }
+                }
+            }
+        }
+
+        val currentSettings = runCatching { AndeeRuntime.settingsState.value }.getOrNull()
+        if (currentSettings != null && SensitiveAppGuard.isProtectionCurrentlyActive(currentSettings)) {
+            return
         }
 
         // Catat perubahan UI dari aplikasi lain (overlay/orb milik A.S.U diabaikan agar animasinya
@@ -534,11 +591,16 @@ class AndeeAccessibilityService : AccessibilityService(),
         overlayObserverJob = serviceScope.launch {
             combine(
                 AndeeRuntime.orchestrator.screenOverlayState,
-                AndeeRuntime.settingsState
-            ) { overlayState, settings ->
+                AndeeRuntime.settingsState,
+                SensitiveAppGuard.activeProtectedPackage,
+                SensitiveAppGuard.manualSafePaused
+            ) { overlayState, settings, _, _ ->
                 overlayState to settings
             }.collect { (overlayState, settings) ->
-                if (!settings.screenControlOverlayEnabled || overlayState is ScreenControlOverlayState.Hidden) {
+                val isSafePaused = SensitiveAppGuard.isProtectionCurrentlyActive(settings)
+                FloatingOrbService.setTemporarilyHiddenForSensitiveApp(isSafePaused)
+                updateServiceFlagsForSafety(isSafePaused, settings.volumeShortcutEnabled)
+                if (isSafePaused || !settings.screenControlOverlayEnabled || overlayState is ScreenControlOverlayState.Hidden) {
                     detachScreenControlOverlays()
                 } else {
                     attachOrUpdateScreenControlOverlays(

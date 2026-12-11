@@ -147,37 +147,54 @@ class LiveFaceModeTest {
 class LiveFaceNavigationTest {
 
     @get:Rule
-    val activityRule = createAndroidComposeRule<MainActivity>()
+    val composeRule = createComposeRule()
 
     @Test
-    fun `launch live landscape face mode toggle hud and exit back to agent home`() {
-        activityRule.waitForIdle()
-        activityRule.onNodeWithTag("btn_launch_live_face_mode").performClick()
-        activityRule.waitForIdle()
+    fun `live face screen renders controls toggles hud and switches to orb or exits`() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        com.google.firebase.FirebaseApp.initializeApp(app)
+        val viewModel = com.example.ui.AndeeViewModel(app)
+        var switchedToOrb = false
+        var exited = false
 
-        activityRule.onNodeWithTag("live_face_root").assertIsDisplayed()
-        activityRule.onNodeWithTag("live_cyber_eyes_canvas").assertIsDisplayed()
-        activityRule.onNodeWithTag("btn_live_voice").assertIsDisplayed()
-        activityRule.onNodeWithTag("btn_live_mic").assertIsDisplayed()
-        activityRule.onNodeWithTag("btn_live_mute").assertIsDisplayed()
+        composeRule.setContent {
+            AndeeTheme(darkTheme = true) {
+                com.example.ui.screens.LiveFaceScreen(
+                    viewModel = viewModel,
+                    onRequestMicPermission = {},
+                    onExit = { exited = true },
+                    onSwitchToOrbMode = { switchedToOrb = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("live_face_root").assertIsDisplayed()
+        composeRule.onNodeWithTag("live_cyber_eyes_canvas").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_live_voice").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_live_mic").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_live_mute").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_live_switch_to_orb").assertIsDisplayed()
 
         // Toggle mute, palette & open text composer
-        activityRule.onNodeWithTag("btn_live_mute").performClick()
-        activityRule.onNodeWithTag("btn_live_palette").performClick()
-        activityRule.onNodeWithTag("btn_live_keyboard").performClick()
-        activityRule.waitForIdle()
-        activityRule.onNodeWithTag("live_text_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_live_mute").performClick()
+        composeRule.onNodeWithTag("btn_live_palette").performClick()
+        composeRule.onNodeWithTag("btn_live_keyboard").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("live_text_input").assertIsDisplayed()
 
         // Hide HUD -> verify minimal restore button appears -> restore HUD
-        activityRule.onNodeWithTag("btn_live_toggle_hud").performClick()
-        activityRule.waitForIdle()
-        activityRule.onNodeWithTag("btn_live_show_hud").assertIsDisplayed()
-        activityRule.onNodeWithTag("btn_live_show_hud").performClick()
-        activityRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_live_toggle_hud").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_live_show_hud").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_live_show_hud").performClick()
+        composeRule.waitForIdle()
 
-        // Exit fullscreen live mode back to Agent Home
-        activityRule.onNodeWithTag("btn_exit_live_face").performClick()
-        activityRule.waitForIdle()
-        activityRule.onNodeWithTag("hero_andee_orb").assertIsDisplayed()
+        // Quick switch to Orb & exit callbacks
+        composeRule.onNodeWithTag("btn_live_switch_to_orb").performClick()
+        composeRule.onNodeWithTag("btn_exit_live_face").performClick()
+        assertTrue(switchedToOrb)
+        assertTrue(exited)
     }
 }
+

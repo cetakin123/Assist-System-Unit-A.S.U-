@@ -18,6 +18,9 @@ import com.example.data.AndeeSettings
 import com.example.data.SettingsRepository
 import com.example.device.AndeeAccessibilityService
 import com.example.device.AppLauncherHelper
+import com.example.device.DeviceLocationSyncHelper
+import com.example.device.GpsLocationSyncResult
+import com.example.device.NotificationActionHub
 import com.example.device.SmartAppActionsHelper
 import com.example.device.SystemControlHelper
 import com.example.device.TimeLocationReferenceHelper
@@ -129,7 +132,16 @@ class GeminiLiveMaskEngine(
     private val context: Context,
     private val repository: AndeeRepository,
     private val voiceEngine: VoiceEngine,
-    private val settingsProvider: () -> AndeeSettings
+    private val settingsProvider: () -> AndeeSettings,
+    private val delegateToOrbTask: suspend (String) -> Result<String> = {
+        Result.failure(IllegalStateException("Jembatan A.S.U Orb belum siap."))
+    },
+    private val onSyncGpsLocation: suspend () -> Result<GpsLocationSyncResult> = {
+        DeviceLocationSyncHelper.detectCurrentLocation(context)
+    },
+    private val onHeadsetModeCommand: (action: String, activeSensing: Boolean?) -> String = { _, _ ->
+        "Mode headset diperbarui."
+    }
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(
@@ -474,7 +486,8 @@ class GeminiLiveMaskEngine(
         }
 
         val systemPromptText = buildString {
-            appendLine("Kamu adalah $agentName, maskot AI cyber interaktif yang tampil langsung di antarmuka wajah animasi A.S.U.")
+            appendLine("Kamu adalah $agentName, maskot AI cyber interaktif di antarmuka A.S.U Live.")
+            appendLine("A.S.U Live dan A.S.U Orb adalah SATU asisten yang sama (hanya berbeda mode tampilan), sehingga kamu memiliki akses ke semua ingatan Notebook, skill belajar, notifikasi, lokasi GPS, dan kemampuan kendali layar Orb!")
             appendLine("Panggil pengguna dengan sebutan '$userName'.")
             appendLine("Gaya bicara: ${settings.languageStyle}. Kepribadian: ${settings.behaviorPersonality}")
             appendLine("Waktu saat ini: ${timeSnap.toSummaryLine()}. $locationLine")
@@ -482,7 +495,8 @@ class GeminiLiveMaskEngine(
             appendLine("1. Jawablah dengan singkat, ekspresif, hangat, dan alami seperti berbicara tatap muka (1-3 kalimat kecuali pengguna meminta penjelasan panjang).")
             appendLine("2. Dengarkan bahasa pengguna dan balas secara alami dalam bahasa yang sama (Bahasa Indonesia sehari-hari jika pengguna berbicara Bahasa Indonesia).")
             appendLine("3. Jangan gunakan format markdown, emoji, tanda bintang, atau daftar kode dalam jawaban suara.")
-            appendLine("4. Jika pengguna meminta membuka aplikasi, memutar video/musik di YouTube, mencari sesuatu di browser, mengatur sistem HP (volume/senter/pengaturan), melihat layar saat ini, atau menyimpan catatan, segera panggil tool yang sesuai lalu konfirmasi hasilnya dengan singkat.")
+            appendLine("4. Gunakan tool langsung untuk tugas cepat: `open_app`, `play_youtube`, `browser_search`, `system_control`, `read_screen`, `save_memory`, `search_memory`, `read_notifications`, `notification_action`, `run_skill`, `get_time_and_location`, `headset_mode`, `playstore_install`.")
+            appendLine("5. Jika pengguna meminta tugas otonom multi-langkah di layar (mis. ketuk tombol tertentu, kirim chat, gulir halaman, cari di web dengan rangkuman, atau alur rumit seperti mode Orb), panggil tool `delegate_to_orb` dengan instruksi lengkap agar mesin A.S.U Orb mengeksekusinya dan kamu langsung sampaikan hasilnya lewat suara!")
             if (memoryBlock.isNotBlank()) append(memoryBlock)
         }
 
@@ -553,6 +567,71 @@ class GeminiLiveMaskEngine(
                     "category" to Schema.string("Kategori catatan, misalnya Preferensi, Tugas, atau Catatan.")
                 ),
                 optionalParameters = listOf("category")
+            ),
+            FunctionDeclaration(
+                name = "search_memory",
+                description = "Mencari catatan, kebiasaan, atau fakta tersimpan dari Notebook memori lintas perangkat.",
+                parameters = mapOf(
+                    "query" to Schema.string("Kata kunci memori yang dicari.")
+                ),
+                optionalParameters = emptyList()
+            ),
+            FunctionDeclaration(
+                name = "read_notifications",
+                description = "Membaca daftar notifikasi terbaru yang masuk di perangkat pengguna.",
+                parameters = mapOf(
+                    "limit" to Schema.string("Jumlah maksimal notifikasi (opsional, default 6).")
+                ),
+                optionalParameters = listOf("limit")
+            ),
+            FunctionDeclaration(
+                name = "notification_action",
+                description = "Menjalankan aksi cepat pada notifikasi (reply/balas, archive, mark_read, dismiss).",
+                parameters = mapOf(
+                    "action" to Schema.string("Jenis aksi: reply, archive, mark_read, dismiss."),
+                    "reply_text" to Schema.string("Teks balasan jika action = reply."),
+                    "target" to Schema.string("Nama pengirim atau aplikasi notifikasi.")
+                ),
+                optionalParameters = listOf("reply_text", "target")
+            ),
+            FunctionDeclaration(
+                name = "run_skill",
+                description = "Mencari dan menyiapkan blueprint Skill otomasi tersimpan milik pengguna untuk dijalankan.",
+                parameters = mapOf(
+                    "name" to Schema.string("Nama skill atau kata pemicu.")
+                ),
+                optionalParameters = emptyList()
+            ),
+            FunctionDeclaration(
+                name = "get_time_and_location",
+                description = "Membaca waktu & zona waktu terkini serta menyinkronkan lokasi pengguna saat ini melalui GPS perangkat.",
+                parameters = emptyMap(),
+                optionalParameters = emptyList()
+            ),
+            FunctionDeclaration(
+                name = "headset_mode",
+                description = "Mengaktifkan, menonaktifkan, atau memeriksa status Mode Headset & Active Sensing Bluetooth.",
+                parameters = mapOf(
+                    "action" to Schema.string("enable | disable | toggle | status"),
+                    "active_sensing" to Schema.string("true atau false (opsional)")
+                ),
+                optionalParameters = listOf("active_sensing")
+            ),
+            FunctionDeclaration(
+                name = "playstore_install",
+                description = "Mencari dan menginstal aplikasi dari Google Play Store.",
+                parameters = mapOf(
+                    "app_name" to Schema.string("Nama aplikasi di Play Store.")
+                ),
+                optionalParameters = emptyList()
+            ),
+            FunctionDeclaration(
+                name = "delegate_to_orb",
+                description = "Mendelegasikan tugas otonom penuh ke mesin A.S.U Orb (otomasi multi-langkah di layar, tap/ketik/scroll UI, riset web mendalam, jadwal tugas, dan semua kemampuan penuh Orb).",
+                parameters = mapOf(
+                    "task" to Schema.string("Instruksi lengkap dan jelas tentang tugas yang harus dijalankan oleh A.S.U Orb.")
+                ),
+                optionalParameters = emptyList()
             )
         )
         return listOf(Tool.functionDeclarations(declarations))
@@ -804,6 +883,115 @@ class GeminiLiveMaskEngine(
                 val msg = if (ok) "Tersimpan ke memori ($title)." else "Gagal menyimpan catatan karena isi kosong."
                 buildJsonResult(ok, msg)
             }
+            "search_memory" -> {
+                val query = strArg("query")
+                val hits = repository.searchMemory(query)
+                val msg = if (hits.isEmpty()) {
+                    "Belum ada catatan memori yang cocok dengan '$query'."
+                } else {
+                    hits.take(6).joinToString("\n") { note ->
+                        "- [${note.category}] ${note.title}: ${note.content}"
+                    }
+                }
+                buildJsonResult(true, msg)
+            }
+            "read_notifications" -> {
+                val maxCount = strArg("limit").toIntOrNull()?.coerceIn(1, 15) ?: 6
+                val list = NotificationActionHub.notifications.value.take(maxCount)
+                val msg = if (list.isEmpty()) {
+                    "Belum ada notifikasi baru yang tertangkap."
+                } else {
+                    list.joinToString("\n") { n ->
+                        val body = n.text.ifBlank { n.subText }.take(120)
+                        "- [${n.appName}] ${n.title}: $body"
+                    }
+                }
+                buildJsonResult(true, msg)
+            }
+            "notification_action" -> {
+                val action = strArg("action").ifBlank { "reply" }
+                val replyText = strArg("reply_text").takeIf { it.isNotBlank() }
+                val target = strArg("target").takeIf { it.isNotBlank() }
+                val outcome = NotificationActionHub.executeQuickAction(
+                    context = actionCtx,
+                    actionQuery = action,
+                    replyText = replyText,
+                    targetQuery = target
+                )
+                when (outcome) {
+                    is ToolExecutionResult.Success -> {
+                        repository.logTimeline("LIVE", "Notifikasi: $action", outcome.output, "OK")
+                        buildJsonResult(true, outcome.output)
+                    }
+                    is ToolExecutionResult.Denied -> buildJsonResult(false, outcome.guidance)
+                    is ToolExecutionResult.BlockedSecurity -> buildJsonResult(false, outcome.reason)
+                    is ToolExecutionResult.Failure -> {
+                        repository.logTimeline("LIVE", "Notifikasi: $action", outcome.error, "ERR")
+                        buildJsonResult(false, outcome.error)
+                    }
+                }
+            }
+            "run_skill" -> {
+                val name = strArg("name")
+                val matched = repository.findSkillByNameOrId(name)
+                if (matched == null) {
+                    buildJsonResult(false, "Skill '$name' tidak ditemukan.")
+                } else {
+                    val prompt = "Jalankan skill '${matched.name}': ${matched.stepsSummary} (target=${matched.targetPackage})"
+                    delegateToOrbTask(prompt).fold(
+                        onSuccess = { out -> buildJsonResult(true, out) },
+                        onFailure = { err -> buildJsonResult(false, err.localizedMessage ?: "Gagal menjalankan skill.") }
+                    )
+                }
+            }
+            "get_time_and_location" -> {
+                val s = settingsProvider()
+                val synced = if (s.gpsAutoLocationEnabled &&
+                    DeviceLocationSyncHelper.hasLocationPermission(appContext) &&
+                    DeviceLocationSyncHelper.isGpsEnabled(appContext)
+                ) {
+                    onSyncGpsLocation().getOrNull()
+                } else null
+                val latest = settingsProvider()
+                val summary = TimeLocationReferenceHelper.buildSystemReferenceBlock(latest)
+                val extra = if (synced != null) "\nGPS disinkronkan: ${synced.displaySummary}" else ""
+                buildJsonResult(true, "$summary$extra")
+            }
+            "headset_mode" -> {
+                val action = strArg("action").ifBlank { "toggle" }
+                val sensing = strArg("active_sensing").takeIf { it.isNotBlank() }?.let {
+                    it.equals("true", ignoreCase = true) || it == "1" || it.equals("on", ignoreCase = true)
+                }
+                val summary = onHeadsetModeCommand(action, sensing)
+                buildJsonResult(true, summary)
+            }
+            "playstore_install" -> {
+                val appName = strArg("app_name")
+                val res = SmartAppActionsHelper.installFromPlayStore(actionCtx, appName, autoInstall = true)
+                when (res) {
+                    is ToolExecutionResult.Success -> buildJsonResult(true, res.output)
+                    is ToolExecutionResult.Denied -> buildJsonResult(false, res.guidance)
+                    is ToolExecutionResult.BlockedSecurity -> buildJsonResult(false, res.reason)
+                    is ToolExecutionResult.Failure -> buildJsonResult(false, res.error)
+                }
+            }
+            "delegate_to_orb" -> {
+                val task = strArg("task")
+                if (task.isBlank()) {
+                    buildJsonResult(false, "Instruksi tugas untuk Orb tidak boleh kosong.")
+                } else {
+                    val res = delegateToOrbTask(task)
+                    res.fold(
+                        onSuccess = { out ->
+                            repository.logTimeline("LIVE_BRIDGE", "Delegasi Orb: ${task.take(40)}", out, "OK")
+                            buildJsonResult(true, out)
+                        },
+                        onFailure = { err ->
+                            buildJsonResult(false, err.localizedMessage ?: "Tugas melalui A.S.U Orb gagal.")
+                        }
+                    )
+                }
+            }
             else -> buildJsonResult(false, "Tool '${call.name}' tidak tersedia di Gemini Live.")
         }
     }
@@ -921,6 +1109,14 @@ class GeminiLiveMaskEngine(
         "system_control" -> "Kontrol Sistem"
         "read_screen" -> "Baca Layar"
         "save_memory" -> "Simpan Memori"
+        "search_memory" -> "Cari Memori"
+        "read_notifications" -> "Baca Notifikasi"
+        "notification_action" -> "Aksi Notifikasi"
+        "run_skill" -> "Jalankan Skill"
+        "get_time_and_location" -> "Waktu & Lokasi GPS"
+        "headset_mode" -> "Mode Headset"
+        "playstore_install" -> "Pasang Aplikasi"
+        "delegate_to_orb" -> "A.S.U Orb"
         else -> name
     }
 

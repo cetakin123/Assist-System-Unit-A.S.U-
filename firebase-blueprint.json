@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "CloudUserPreferences": {
+      "title": "CloudUserPreferences",
+      "description": "Synced cross-device assistant preferences, persona, voice, GPS location metadata, and safety settings per Google user",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "characterName": { "type": "string" },
+        "agentCallName": { "type": "string" },
+        "userCallName": { "type": "string" },
+        "languageStyle": { "type": "string" },
+        "behaviorPersonality": { "type": "string" },
+        "geminiLiveVoiceName": { "type": "string" },
+        "geminiModelName": { "type": "string" },
+        "brainModeName": { "type": "string" },
+        "speechRate": { "type": "number" },
+        "speechPitch": { "type": "number" },
+        "voicePresetName": { "type": "string" },
+        "voiceLocaleTag": { "type": "string" },
+        "orbScale": { "type": "number" },
+        "floatingOrbMenuLayoutName": { "type": "string" },
+        "autoShowOrbWhenAppHidden": { "type": "boolean" },
+        "autoSpeakReplies": { "type": "boolean" },
+        "autoSummarizeNotifications": { "type": "boolean" },
+        "autoSpeakNotificationSummaries": { "type": "boolean" },
+        "heartbeatEnabled": { "type": "boolean" },
+        "autoLearnToNotebook": { "type": "boolean" },
+        "autoLearnSkills": { "type": "boolean" },
+        "visionPerceptionEnabled": { "type": "boolean" },
+        "executionSafetyModeName": { "type": "string" },
+        "volumeShortcutEnabled": { "type": "boolean" },
+        "screenControlOverlayEnabled": { "type": "boolean" },
+        "preferBluetoothMic": { "type": "boolean" },
+        "continuousFollowUpConfirmEnabled": { "type": "boolean" },
+        "followUpMicTimeoutSeconds": { "type": "integer" },
+        "headsetModeEnabled": { "type": "boolean" },
+        "headsetActiveSensingEnabled": { "type": "boolean" },
+        "bankingSafeModeEnabled": { "type": "boolean" },
+        "gpsAutoLocationEnabled": { "type": "boolean" },
+        "customSensitivePackages": { "type": "string" },
+        "firstSetupCompleted": { "type": "boolean" },
+        "referenceLocationSummary": { "type": "string" },
+        "referenceCountryCode": { "type": "string" },
+        "referenceTimeZoneId": { "type": "string" },
+        "referenceLocationSource": { "type": "string" },
+        "referenceLocationUpdatedAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "characterName",
+        "agentCallName",
+        "userCallName",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudMemoryDoc": {
+      "title": "CloudMemoryDoc",
+      "description": "Synced long-term assistant memory and user habits",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "category": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "usageCount": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "title",
+        "content",
+        "category",
+        "pinned",
+        "usageCount",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudSkillDoc": {
+      "title": "CloudSkillDoc",
+      "description": "Synced learned automation skills across user devices",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "triggerPhrase": { "type": "string" },
+        "targetPackage": { "type": "string" },
+        "stepsSummary": { "type": "string" },
+        "toolSequenceJson": { "type": "string" },
+        "usageCount": { "type": "integer" },
+        "successCount": { "type": "integer" },
+        "enabled": { "type": "boolean" },
+        "autoLearned": { "type": "boolean" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "name",
+        "triggerPhrase",
+        "targetPackage",
+        "stepsSummary",
+        "toolSequenceJson",
+        "usageCount",
+        "successCount",
+        "enabled",
+        "autoLearned",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudScheduledTaskDoc": {
+      "title": "CloudScheduledTaskDoc",
+      "description": "Synced proactive heartbeat routines per user",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "title": { "type": "string" },
+        "instruction": { "type": "string" },
+        "intervalMinutes": { "type": "integer" },
+        "enabled": { "type": "boolean" },
+        "lastRunAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "title",
+        "instruction",
+        "intervalMinutes",
+        "enabled",
+        "lastRunAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}/profile/{docId}",
+        "schema": { "$ref": "#/entities/CloudUserPreferences" },
+        "description": "User synced persona, voice, GPS reference summary, and banking safe mode preferences."
+      },
+      {
+        "path": "/users/{userId}/memories/{memoryId}",
+        "schema": { "$ref": "#/entities/CloudMemoryDoc" },
+        "description": "Long-term habits, preferences, and reference notes synced across devices."
+      },
+      {
+        "path": "/users/{userId}/skills/{skillId}",
+        "schema": { "$ref": "#/entities/CloudSkillDoc" },
+        "description": "Auto-learned and manual UI automation skills synced across devices."
+      },
+      {
+        "path": "/users/{userId}/scheduled_tasks/{taskId}",
+        "schema": { "$ref": "#/entities/CloudScheduledTaskDoc" },
+        "description": "Proactive scheduled tasks synced across devices."
+      }
+    ]
+  }
+}

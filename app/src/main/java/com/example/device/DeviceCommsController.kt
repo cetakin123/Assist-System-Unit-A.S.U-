@@ -40,6 +40,9 @@ class DeviceCommsController(
                 category = "Referensi"
             )
         }
+    },
+    private val onSyncGpsLocation: suspend () -> Result<GpsLocationSyncResult> = {
+        DeviceLocationSyncHelper.detectCurrentLocation(context)
     }
 ) {
     /**
@@ -699,17 +702,13 @@ class DeviceCommsController(
                     ?: call.arguments["country"]
                     ?: settingsProvider().referenceCountryCode.ifBlank { "ID" }
                 val s = settingsProvider()
-                val timeNow = TimeLocationReferenceHelper.readCurrentTimeReference(s.referenceTimeZoneId)
                 if (queryPostal.isNotBlank()) {
                     TimeLocationReferenceHelper.resolvePostalCodeLocation(queryPostal, country).fold(
                         onSuccess = { loc ->
                             val targetTime = TimeLocationReferenceHelper.readCurrentTimeReference(loc.inferredTimeZoneId)
-                            val coordStr = if (loc.approximateLat != null && loc.approximateLon != null) {
-                                " | Koordinat perkiraan (Non-GPS): ${loc.approximateLat}, ${loc.approximateLon}"
-                            } else ""
                             ToolExecutionResult.Success(
                                 "Waktu saat ini: ${targetTime.toSummaryLine()}\n" +
-                                    "Lokasi Kode Pos ${loc.postalCode}: ${loc.displaySummary} [${loc.sourceLabel}]$coordStr"
+                                    "Lokasi Kode Pos ${loc.postalCode}: ${loc.displaySummary} [${loc.sourceLabel}]"
                             )
                         },
                         onFailure = { err ->
@@ -717,7 +716,26 @@ class DeviceCommsController(
                         }
                     )
                 } else {
-                    ToolExecutionResult.Success(TimeLocationReferenceHelper.buildSystemReferenceBlock(s))
+                    val syncedResult = if (s.gpsAutoLocationEnabled &&
+                        DeviceLocationSyncHelper.hasLocationPermission(context) &&
+                        DeviceLocationSyncHelper.isGpsEnabled(context)
+                    ) {
+                        onSyncGpsLocation().getOrNull()
+                    } else {
+                        null
+                    }
+                    val latestSettings = settingsProvider()
+                    val refBlock = TimeLocationReferenceHelper.buildSystemReferenceBlock(latestSettings)
+                    val gpsNote = when {
+                        syncedResult != null ->
+                            "\nGPS sinkron langsung: ${syncedResult.displaySummary} [${syncedResult.sourceLabel}]."
+                        !DeviceLocationSyncHelper.hasLocationPermission(context) ->
+                            "\nCatatan GPS: Izin lokasi belum diaktifkan."
+                        !DeviceLocationSyncHelper.isGpsEnabled(context) ->
+                            "\nCatatan GPS: GPS perangkat sedang mati. Nyalakan GPS untuk memperbarui lokasi saat ini."
+                        else -> ""
+                    }
+                    ToolExecutionResult.Success("$refBlock$gpsNote")
                 }
             }
 

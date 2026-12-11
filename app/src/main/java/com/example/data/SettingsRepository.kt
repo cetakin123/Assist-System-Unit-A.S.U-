@@ -80,7 +80,11 @@ data class AndeeSettings(
     val referenceLatitude: Double? = null,
     val referenceLongitude: Double? = null,
     val referenceLocationSource: String = "",
-    val referenceLocationUpdatedAtMs: Long = 0L
+    val referenceLocationUpdatedAtMs: Long = 0L,
+    val firstSetupCompleted: Boolean = false,
+    val bankingSafeModeEnabled: Boolean = true,
+    val gpsAutoLocationEnabled: Boolean = true,
+    val customSensitivePackages: String = ""
 )
 
 class SettingsRepository(private val context: Context) {
@@ -139,6 +143,10 @@ class SettingsRepository(private val context: Context) {
         val REF_LONGITUDE = stringPreferencesKey("reference_longitude")
         val REF_LOCATION_SOURCE = stringPreferencesKey("reference_location_source")
         val REF_LOCATION_UPDATED_AT = longPreferencesKey("reference_location_updated_at")
+        val FIRST_SETUP_COMPLETED = booleanPreferencesKey("first_setup_completed")
+        val BANKING_SAFE_MODE_ENABLED = booleanPreferencesKey("banking_safe_mode_enabled")
+        val GPS_AUTO_LOCATION_ENABLED = booleanPreferencesKey("gps_auto_location_enabled")
+        val CUSTOM_SENSITIVE_PACKAGES = stringPreferencesKey("custom_sensitive_packages")
     }
 
     val settingsFlow: Flow<AndeeSettings> = context.andeeDataStore.data
@@ -215,7 +223,11 @@ class SettingsRepository(private val context: Context) {
             referenceLatitude = prefs[Keys.REF_LATITUDE]?.toDoubleOrNull(),
             referenceLongitude = prefs[Keys.REF_LONGITUDE]?.toDoubleOrNull(),
             referenceLocationSource = prefs[Keys.REF_LOCATION_SOURCE] ?: "",
-            referenceLocationUpdatedAtMs = prefs[Keys.REF_LOCATION_UPDATED_AT] ?: 0L
+            referenceLocationUpdatedAtMs = prefs[Keys.REF_LOCATION_UPDATED_AT] ?: 0L,
+            firstSetupCompleted = prefs[Keys.FIRST_SETUP_COMPLETED] ?: false,
+            bankingSafeModeEnabled = prefs[Keys.BANKING_SAFE_MODE_ENABLED] ?: true,
+            gpsAutoLocationEnabled = prefs[Keys.GPS_AUTO_LOCATION_ENABLED] ?: true,
+            customSensitivePackages = prefs[Keys.CUSTOM_SENSITIVE_PACKAGES] ?: ""
         )
     }
 
@@ -648,6 +660,22 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setFirstSetupCompleted(completed: Boolean) {
+        context.andeeDataStore.edit { it[Keys.FIRST_SETUP_COMPLETED] = completed }
+    }
+
+    suspend fun setBankingSafeModeEnabled(enabled: Boolean) {
+        context.andeeDataStore.edit { it[Keys.BANKING_SAFE_MODE_ENABLED] = enabled }
+    }
+
+    suspend fun setGpsAutoLocationEnabled(enabled: Boolean) {
+        context.andeeDataStore.edit { it[Keys.GPS_AUTO_LOCATION_ENABLED] = enabled }
+    }
+
+    suspend fun setCustomSensitivePackages(rawPackages: String) {
+        context.andeeDataStore.edit { it[Keys.CUSTOM_SENSITIVE_PACKAGES] = rawPackages.trim().take(1500) }
+    }
+
     suspend fun importSettings(
         imported: AndeeSettings,
         importedIncludesSensitiveTokens: Boolean
@@ -714,6 +742,10 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.REF_LONGITUDE] = imported.referenceLongitude?.toString().orEmpty()
             prefs[Keys.REF_LOCATION_SOURCE] = imported.referenceLocationSource.trim()
             prefs[Keys.REF_LOCATION_UPDATED_AT] = imported.referenceLocationUpdatedAtMs
+            prefs[Keys.FIRST_SETUP_COMPLETED] = imported.firstSetupCompleted
+            prefs[Keys.BANKING_SAFE_MODE_ENABLED] = imported.bankingSafeModeEnabled
+            prefs[Keys.GPS_AUTO_LOCATION_ENABLED] = imported.gpsAutoLocationEnabled
+            prefs[Keys.CUSTOM_SENSITIVE_PACKAGES] = imported.customSensitivePackages.trim().take(1500)
         }
     }
 }

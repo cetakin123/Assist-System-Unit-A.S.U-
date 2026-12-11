@@ -28,6 +28,141 @@ class AndeeRepository(private val db: AndeeDatabase) {
     val scheduledTasks: Flow<List<ScheduledTaskEntity>> = taskDao.observeAll()
     val skills: Flow<List<AgentSkillEntity>> = skillDao.observeAll()
 
+    suspend fun getAllMemoriesSnapshot(): List<MemoryNoteEntity> = memoryDao.getAll()
+    suspend fun getAllSkillsSnapshot(): List<AgentSkillEntity> = skillDao.getAll()
+    suspend fun getAllScheduledTasksSnapshot(): List<ScheduledTaskEntity> = taskDao.getAll()
+
+    suspend fun reconcileMemoryFromCloud(
+        title: String,
+        content: String,
+        category: String,
+        isPinned: Boolean,
+        usageCount: Int,
+        updatedAtMs: Long
+    ) {
+        val cleanTitle = title.trim().take(96)
+        if (cleanTitle.isBlank()) return
+        val cleanContent = content.trim().take(600)
+        val cleanCategory = category.trim().ifBlank { "Preferensi" }.take(36)
+        val existing = memoryDao.findByTitleIgnoreCase(cleanTitle)
+        if (existing != null) {
+            if (updatedAtMs > existing.updatedAt ||
+                existing.content != cleanContent ||
+                existing.isPinned != isPinned
+            ) {
+                memoryDao.updateNote(
+                    id = existing.id,
+                    title = cleanTitle,
+                    content = cleanContent,
+                    category = cleanCategory,
+                    isPinned = isPinned,
+                    updatedAt = updatedAtMs.coerceAtLeast(existing.updatedAt),
+                    usageCount = maxOf(existing.usageCount, usageCount)
+                )
+            }
+        } else if (cleanContent.isNotBlank()) {
+            val safeTs = updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            memoryDao.insert(
+                MemoryNoteEntity(
+                    title = cleanTitle,
+                    content = cleanContent,
+                    category = cleanCategory,
+                    isPinned = isPinned,
+                    createdAt = safeTs,
+                    updatedAt = safeTs,
+                    usageCount = usageCount.coerceAtLeast(1)
+                )
+            )
+        }
+    }
+
+    suspend fun reconcileSkillFromCloud(
+        name: String,
+        triggerPhrase: String,
+        targetPackage: String,
+        stepsSummary: String,
+        toolSequenceJson: String,
+        usageCount: Int,
+        successCount: Int,
+        isEnabled: Boolean,
+        isAutoLearned: Boolean,
+        updatedAtMs: Long
+    ) {
+        val cleanName = name.trim().take(80)
+        if (cleanName.isBlank()) return
+        val existing = skillDao.findByNameIgnoreCase(cleanName)
+        if (existing != null) {
+            if (updatedAtMs > existing.updatedAt) {
+                skillDao.insert(
+                    existing.copy(
+                        triggerPhrase = triggerPhrase.trim().ifBlank { cleanName }.take(140),
+                        targetPackage = targetPackage.trim().take(96),
+                        stepsSummary = stepsSummary.trim().take(800),
+                        toolSequenceJson = toolSequenceJson.ifBlank { "[]" },
+                        usageCount = maxOf(existing.usageCount, usageCount),
+                        successCount = maxOf(existing.successCount, successCount),
+                        isEnabled = isEnabled,
+                        isAutoLearned = isAutoLearned,
+                        updatedAt = updatedAtMs
+                    )
+                )
+            }
+        } else if (stepsSummary.isNotBlank()) {
+            val safeTs = updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+            skillDao.insert(
+                AgentSkillEntity(
+                    name = cleanName,
+                    triggerPhrase = triggerPhrase.trim().ifBlank { cleanName }.take(140),
+                    targetPackage = targetPackage.trim().take(96),
+                    stepsSummary = stepsSummary.trim().take(800),
+                    toolSequenceJson = toolSequenceJson.ifBlank { "[]" },
+                    usageCount = usageCount.coerceAtLeast(0),
+                    successCount = successCount.coerceAtLeast(0),
+                    isEnabled = isEnabled,
+                    isAutoLearned = isAutoLearned,
+                    createdAt = safeTs,
+                    updatedAt = safeTs
+                )
+            )
+        }
+    }
+
+    suspend fun reconcileScheduledTaskFromCloud(
+        title: String,
+        instruction: String,
+        intervalMinutes: Int,
+        isEnabled: Boolean,
+        lastRunAtMs: Long
+    ) {
+        val cleanTitle = title.trim().take(160)
+        val cleanInstr = instruction.trim().take(2000)
+        if (cleanTitle.isBlank() || cleanInstr.isBlank()) return
+        val existing = taskDao.getAll().firstOrNull {
+            it.title.trim().equals(cleanTitle, ignoreCase = true)
+        }
+        if (existing != null) {
+            val latestRun = maxOf(existing.lastRunAt ?: 0L, lastRunAtMs)
+            taskDao.insert(
+                existing.copy(
+                    instruction = cleanInstr,
+                    intervalMinutes = intervalMinutes.coerceIn(1, 10080),
+                    isEnabled = isEnabled,
+                    lastRunAt = latestRun.takeIf { it > 0L }
+                )
+            )
+        } else {
+            taskDao.insert(
+                ScheduledTaskEntity(
+                    title = cleanTitle,
+                    instruction = cleanInstr,
+                    intervalMinutes = intervalMinutes.coerceIn(1, 10080),
+                    isEnabled = isEnabled,
+                    lastRunAt = lastRunAtMs.takeIf { it > 0L }
+                )
+            )
+        }
+    }
+
     suspend fun getRecentMemoriesForBrain(limit: Int = 12): List<MemoryNoteEntity> =
         memoryDao.getRecent(limit)
 

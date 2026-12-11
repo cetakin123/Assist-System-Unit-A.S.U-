@@ -70,7 +70,11 @@ data class AndeeSettingsBackupData(
     val referenceLatitude: Double? = null,
     val referenceLongitude: Double? = null,
     val referenceLocationSource: String? = null,
-    val referenceLocationUpdatedAtMs: Long? = null
+    val referenceLocationUpdatedAtMs: Long? = null,
+    val firstSetupCompleted: Boolean? = null,
+    val bankingSafeModeEnabled: Boolean? = null,
+    val gpsAutoLocationEnabled: Boolean? = null,
+    val customSensitivePackages: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -167,7 +171,11 @@ object SettingsBackupCodec {
                 referenceLatitude = settings.referenceLatitude,
                 referenceLongitude = settings.referenceLongitude,
                 referenceLocationSource = settings.referenceLocationSource,
-                referenceLocationUpdatedAtMs = settings.referenceLocationUpdatedAtMs
+                referenceLocationUpdatedAtMs = settings.referenceLocationUpdatedAtMs,
+                firstSetupCompleted = settings.firstSetupCompleted,
+                bankingSafeModeEnabled = settings.bankingSafeModeEnabled,
+                gpsAutoLocationEnabled = settings.gpsAutoLocationEnabled,
+                customSensitivePackages = settings.customSensitivePackages
             )
         )
         return payloadAdapter.toJson(payload)
@@ -294,7 +302,11 @@ object SettingsBackupCodec {
             referenceLatitude = s.referenceLatitude ?: defaults.referenceLatitude,
             referenceLongitude = s.referenceLongitude ?: defaults.referenceLongitude,
             referenceLocationSource = s.referenceLocationSource?.trim() ?: defaults.referenceLocationSource,
-            referenceLocationUpdatedAtMs = s.referenceLocationUpdatedAtMs ?: defaults.referenceLocationUpdatedAtMs
+            referenceLocationUpdatedAtMs = s.referenceLocationUpdatedAtMs ?: defaults.referenceLocationUpdatedAtMs,
+            firstSetupCompleted = s.firstSetupCompleted ?: defaults.firstSetupCompleted,
+            bankingSafeModeEnabled = s.bankingSafeModeEnabled ?: defaults.bankingSafeModeEnabled,
+            gpsAutoLocationEnabled = s.gpsAutoLocationEnabled ?: defaults.gpsAutoLocationEnabled,
+            customSensitivePackages = s.customSensitivePackages?.trim()?.take(1500) ?: defaults.customSensitivePackages
         )
 
         return Result.success(

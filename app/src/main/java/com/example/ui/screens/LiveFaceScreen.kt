@@ -19,7 +19,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -60,6 +64,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -101,11 +106,13 @@ import com.example.ui.components.normalizeTouchToGaze
 import kotlinx.coroutines.delay
 import kotlin.math.hypot
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveFaceScreen(
     viewModel: AndeeViewModel,
     onRequestMicPermission: () -> Unit,
     onExit: () -> Unit,
+    onSwitchToOrbMode: () -> Unit = onExit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -212,6 +219,7 @@ fun LiveFaceScreen(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startPos = down.position
+                    val hudHiddenAtDown = !showHud
                     var movedFar = false
 
                     fun updateGazeFromPosition(posX: Float, posY: Float) {
@@ -232,9 +240,9 @@ fun LiveFaceScreen(
                             ?: event.changes.firstOrNull()
                             ?: break
                         if (!change.pressed) {
-                            if (!movedFar) {
+                            if (!movedFar && !change.isConsumed) {
                                 blinkTriggerNonce++
-                                if (!showHud) {
+                                if (hudHiddenAtDown && !showHud) {
                                     showHud = true
                                 }
                             }
@@ -300,13 +308,13 @@ fun LiveFaceScreen(
                     .imePadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                // Top Row: A.S.U x Gemini Live Status + Compact Controls
-                Row(
+                // Top Bar: A.S.U x Gemini Live Status + Responsive Controls
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // Live status badge
                     Surface(
@@ -361,9 +369,9 @@ fun LiveFaceScreen(
                     }
 
                     // Top-right HUD controls
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         // Native Gemini Live Voice Picker
                         Box {
@@ -504,6 +512,37 @@ fun LiveFaceScreen(
                                 imageVector = Icons.Filled.VisibilityOff,
                                 contentDescription = stringResource(R.string.live_face_toggle_hud_desc)
                             )
+                        }
+
+                        // Quick switch to Floating Orb mode
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xCC0B0E17),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .border(1.dp, Color(0xFF00E5FF).copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onSwitchToOrbMode)
+                                .testTag("btn_live_switch_to_orb")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.TrackChanges,
+                                    contentDescription = stringResource(R.string.live_switch_to_orb_desc),
+                                    tint = Color(0xFF00E5FF),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Orb",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.94f)
+                                )
+                            }
                         }
 
                         // Exit Fullscreen Landscape Mode

@@ -1,0 +1,307 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_.-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidPreferences(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'characterName',
+        'agentCallName',
+        'userCallName',
+        'languageStyle',
+        'behaviorPersonality',
+        'geminiLiveVoiceName',
+        'geminiModelName',
+        'brainModeName',
+        'speechRate',
+        'speechPitch',
+        'voicePresetName',
+        'voiceLocaleTag',
+        'orbScale',
+        'floatingOrbMenuLayoutName',
+        'autoShowOrbWhenAppHidden',
+        'autoSpeakReplies',
+        'autoSummarizeNotifications',
+        'autoSpeakNotificationSummaries',
+        'heartbeatEnabled',
+        'autoLearnToNotebook',
+        'autoLearnSkills',
+        'visionPerceptionEnabled',
+        'executionSafetyModeName',
+        'volumeShortcutEnabled',
+        'screenControlOverlayEnabled',
+        'preferBluetoothMic',
+        'continuousFollowUpConfirmEnabled',
+        'followUpMicTimeoutSeconds',
+        'headsetModeEnabled',
+        'headsetActiveSensingEnabled',
+        'bankingSafeModeEnabled',
+        'gpsAutoLocationEnabled',
+        'customSensitivePackages',
+        'firstSetupCompleted',
+        'referenceLocationSummary',
+        'referenceCountryCode',
+        'referenceTimeZoneId',
+        'referenceLocationSource',
+        'referenceLocationUpdatedAtMs',
+        'updatedAtMs',
+        'createdAt',
+        'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid',
+        'characterName',
+        'agentCallName',
+        'userCallName',
+        'languageStyle',
+        'behaviorPersonality',
+        'geminiLiveVoiceName',
+        'geminiModelName',
+        'brainModeName',
+        'speechRate',
+        'speechPitch',
+        'voicePresetName',
+        'voiceLocaleTag',
+        'orbScale',
+        'floatingOrbMenuLayoutName',
+        'autoShowOrbWhenAppHidden',
+        'autoSpeakReplies',
+        'autoSummarizeNotifications',
+        'autoSpeakNotificationSummaries',
+        'heartbeatEnabled',
+        'autoLearnToNotebook',
+        'autoLearnSkills',
+        'visionPerceptionEnabled',
+        'executionSafetyModeName',
+        'volumeShortcutEnabled',
+        'screenControlOverlayEnabled',
+        'preferBluetoothMic',
+        'continuousFollowUpConfirmEnabled',
+        'followUpMicTimeoutSeconds',
+        'headsetModeEnabled',
+        'headsetActiveSensingEnabled',
+        'bankingSafeModeEnabled',
+        'gpsAutoLocationEnabled',
+        'customSensitivePackages',
+        'firstSetupCompleted',
+        'referenceLocationSummary',
+        'referenceCountryCode',
+        'referenceTimeZoneId',
+        'referenceLocationSource',
+        'referenceLocationUpdatedAtMs',
+        'updatedAtMs',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.uid == userId
+      && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 40
+      && data.agentCallName is string && data.agentCallName.size() >= 1 && data.agentCallName.size() <= 40
+      && data.userCallName is string && data.userCallName.size() >= 1 && data.userCallName.size() <= 40
+      && data.languageStyle is string && data.languageStyle.size() <= 80
+      && data.behaviorPersonality is string && data.behaviorPersonality.size() <= 300
+      && data.geminiLiveVoiceName is string && data.geminiLiveVoiceName.size() <= 40
+      && data.geminiModelName is string && data.geminiModelName.size() <= 60
+      && data.brainModeName is string && data.brainModeName.size() <= 32
+      && (data.speechRate is float || data.speechRate is int) && data.speechRate >= 0.4 && data.speechRate <= 2.2
+      && (data.speechPitch is float || data.speechPitch is int) && data.speechPitch >= 0.4 && data.speechPitch <= 2.2
+      && data.voicePresetName is string && data.voicePresetName.size() <= 40
+      && data.voiceLocaleTag is string && data.voiceLocaleTag.size() <= 20
+      && (data.orbScale is float || data.orbScale is int) && data.orbScale >= 0.5 && data.orbScale <= 2.0
+      && data.floatingOrbMenuLayoutName is string && data.floatingOrbMenuLayoutName.size() <= 32
+      && data.autoShowOrbWhenAppHidden is bool
+      && data.autoSpeakReplies is bool
+      && data.autoSummarizeNotifications is bool
+      && data.autoSpeakNotificationSummaries is bool
+      && data.heartbeatEnabled is bool
+      && data.autoLearnToNotebook is bool
+      && data.autoLearnSkills is bool
+      && data.visionPerceptionEnabled is bool
+      && data.executionSafetyModeName is string && data.executionSafetyModeName.size() <= 32
+      && data.volumeShortcutEnabled is bool
+      && data.screenControlOverlayEnabled is bool
+      && data.preferBluetoothMic is bool
+      && data.continuousFollowUpConfirmEnabled is bool
+      && data.followUpMicTimeoutSeconds is int && data.followUpMicTimeoutSeconds >= 5 && data.followUpMicTimeoutSeconds <= 60
+      && data.headsetModeEnabled is bool
+      && data.headsetActiveSensingEnabled is bool
+      && data.bankingSafeModeEnabled is bool
+      && data.gpsAutoLocationEnabled is bool
+      && data.customSensitivePackages is string && data.customSensitivePackages.size() <= 1500
+      && data.firstSetupCompleted is bool
+      && data.referenceLocationSummary is string && data.referenceLocationSummary.size() <= 200
+      && data.referenceCountryCode is string && data.referenceCountryCode.size() <= 10
+      && data.referenceTimeZoneId is string && data.referenceTimeZoneId.size() <= 64
+      && data.referenceLocationSource is string && data.referenceLocationSource.size() <= 60
+      && data.referenceLocationUpdatedAtMs is int && data.referenceLocationUpdatedAtMs >= 0
+      && data.updatedAtMs is int && data.updatedAtMs >= 0
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp
+      && data.updatedAt <= request.time;
+    }
+
+    function isValidMemory(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'title', 'content', 'category', 'pinned',
+        'usageCount', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid', 'title', 'content', 'category', 'pinned',
+        'usageCount', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ])
+      && data.uid == userId
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.content is string && data.content.size() <= 4000
+      && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+      && data.pinned is bool
+      && data.usageCount is int && data.usageCount >= 0 && data.usageCount <= 1000000
+      && data.updatedAtMs is int && data.updatedAtMs >= 0
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp
+      && data.updatedAt <= request.time;
+    }
+
+    function isValidSkill(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'name', 'triggerPhrase', 'targetPackage', 'stepsSummary',
+        'toolSequenceJson', 'usageCount', 'successCount', 'enabled',
+        'autoLearned', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid', 'name', 'triggerPhrase', 'targetPackage', 'stepsSummary',
+        'toolSequenceJson', 'usageCount', 'successCount', 'enabled',
+        'autoLearned', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ])
+      && data.uid == userId
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+      && data.triggerPhrase is string && data.triggerPhrase.size() <= 300
+      && data.targetPackage is string && data.targetPackage.size() <= 180
+      && data.stepsSummary is string && data.stepsSummary.size() <= 2000
+      && data.toolSequenceJson is string && data.toolSequenceJson.size() <= 16000
+      && data.usageCount is int && data.usageCount >= 0 && data.usageCount <= 1000000
+      && data.successCount is int && data.successCount >= 0 && data.successCount <= 1000000
+      && data.enabled is bool
+      && data.autoLearned is bool
+      && data.updatedAtMs is int && data.updatedAtMs >= 0
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp
+      && data.updatedAt <= request.time;
+    }
+
+    function isValidScheduledTask(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'title', 'instruction', 'intervalMinutes', 'enabled',
+        'lastRunAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'uid', 'title', 'instruction', 'intervalMinutes', 'enabled',
+        'lastRunAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+      ])
+      && data.uid == userId
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.instruction is string && data.instruction.size() >= 1 && data.instruction.size() <= 2000
+      && data.intervalMinutes is int && data.intervalMinutes >= 1 && data.intervalMinutes <= 10080
+      && data.enabled is bool
+      && data.lastRunAtMs is int && data.lastRunAtMs >= 0
+      && data.updatedAtMs is int && data.updatedAtMs >= 0
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp
+      && data.updatedAt <= request.time;
+    }
+
+    // ===============================================================
+    // User-Owned Collections
+    // ===============================================================
+
+    match /users/{userId}/profile/{docId} {
+      allow get: if isOwner(userId) && docId == 'preferences';
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && docId == 'preferences'
+        && incoming().createdAt <= request.time
+        && isValidPreferences(incoming(), userId);
+      allow update: if isOwner(userId)
+        && docId == 'preferences'
+        && existing().uid == userId
+        && incoming().createdAt == existing().createdAt
+        && isValidPreferences(incoming(), userId);
+      allow delete: if isOwner(userId) && docId == 'preferences';
+    }
+
+    match /users/{userId}/memories/{memoryId} {
+      allow get: if isOwner(userId) && isValidId(memoryId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidId(memoryId)
+        && incoming().createdAt <= request.time
+        && isValidMemory(incoming(), userId);
+      allow update: if isOwner(userId)
+        && isValidId(memoryId)
+        && existing().uid == userId
+        && incoming().createdAt == existing().createdAt
+        && isValidMemory(incoming(), userId);
+      allow delete: if isOwner(userId) && isValidId(memoryId);
+    }
+
+    match /users/{userId}/skills/{skillId} {
+      allow get: if isOwner(userId) && isValidId(skillId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidId(skillId)
+        && incoming().createdAt <= request.time
+        && isValidSkill(incoming(), userId);
+      allow update: if isOwner(userId)
+        && isValidId(skillId)
+        && existing().uid == userId
+        && incoming().createdAt == existing().createdAt
+        && isValidSkill(incoming(), userId);
+      allow delete: if isOwner(userId) && isValidId(skillId);
+    }
+
+    match /users/{userId}/scheduled_tasks/{taskId} {
+      allow get: if isOwner(userId) && isValidId(taskId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && isValidId(taskId)
+        && incoming().createdAt <= request.time
+        && isValidScheduledTask(incoming(), userId);
+      allow update: if isOwner(userId)
+        && isValidId(taskId)
+        && existing().uid == userId
+        && incoming().createdAt == existing().createdAt
+        && isValidScheduledTask(incoming(), userId);
+      allow delete: if isOwner(userId) && isValidId(taskId);
+    }
+
+    // ===============================================================
+    // Catch-all Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

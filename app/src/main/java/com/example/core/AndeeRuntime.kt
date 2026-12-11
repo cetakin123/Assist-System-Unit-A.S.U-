@@ -4,9 +4,13 @@ import android.content.Context
 import com.example.data.AndeeDatabase
 import com.example.data.AndeeRepository
 import com.example.data.AndeeSettings
+import com.example.data.CloudSyncRepository
+import com.example.data.GoogleAuthManager
 import com.example.data.SettingsRepository
 import com.example.device.DetectedNotification
 import com.example.device.DeviceCommsController
+import com.example.device.DeviceLocationSyncHelper
+import com.example.device.GpsLocationSyncResult
 import com.example.device.HeadsetAndButtonManager
 import com.example.device.PermissionsController
 import com.example.device.PostalLocationResult
@@ -25,11 +29,13 @@ import kotlinx.coroutines.launch
 
 /**
  * Shared runtime container allowing MainActivity, ViewModel, AccessibilityService, and FloatingOrbService
- * to share one live AgentOrchestrator, VoiceEngine, HeadsetAndButtonManager, and Orb state.
+ * to share one live AgentOrchestrator, VoiceEngine, HeadsetAndButtonManager, Auth/CloudSync, and Orb state.
  */
 object AndeeRuntime {
     @Volatile
     private var initialized = false
+
+    private lateinit var appContextRef: Context
 
     private val appScope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, t ->
@@ -50,6 +56,10 @@ object AndeeRuntime {
     lateinit var orchestrator: AgentOrchestrator
         private set
     lateinit var geminiLiveEngine: GeminiLiveMaskEngine
+        private set
+    lateinit var googleAuthManager: GoogleAuthManager
+        private set
+    lateinit var cloudSyncRepository: CloudSyncRepository
         private set
     lateinit var settingsState: StateFlow<AndeeSettings>
         private set
@@ -74,11 +84,22 @@ object AndeeRuntime {
         runCatching { orchestrator.onNotificationDetected(notification) }
     }
 
+    fun startCloudSyncForUser(uid: String) {
+        if (!initialized) return
+        cloudSyncRepository.startSyncForUser(uid)
+    }
+
+    suspend fun stopCloudSync() {
+        if (!initialized) return
+        cloudSyncRepository.stopSync()
+    }
+
     fun ensureInitialized(context: Context) {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
             val appCtx = context.applicationContext ?: context
+            appContextRef = appCtx
             runCatching { ensureAppCheckConfiguredIfUnset(appCtx) }
             val db = AndeeDatabase.getInstance(appCtx)
             repository = AndeeRepository(db)
@@ -90,6 +111,13 @@ object AndeeRuntime {
             )
             permissionsController = PermissionsController(appCtx)
             voiceEngine = VoiceEngine(appCtx)
+            googleAuthManager = GoogleAuthManager(appCtx)
+            cloudSyncRepository = CloudSyncRepository(
+                context = appCtx,
+                repository = repository,
+                settingsRepository = settingsRepository,
+                settingsState = settingsState
+            )
             val sharedBrain = AgentBrain()
             val comms = DeviceCommsController(
                 context = appCtx,
@@ -120,6 +148,9 @@ object AndeeRuntime {
                 },
                 onSetPostalLocation = { postal, country ->
                     resolveAndSavePostalLocationReference(postal, country)
+                },
+                onSyncGpsLocation = {
+                    syncGpsLocationIfAvailable()
                 }
             )
             orchestrator = AgentOrchestrator(
@@ -135,7 +166,19 @@ object AndeeRuntime {
                 context = appCtx,
                 repository = repository,
                 voiceEngine = voiceEngine,
-                settingsProvider = { settingsState.value }
+                settingsProvider = { settingsState.value },
+                delegateToOrbTask = { taskPrompt ->
+                    orchestrator.submitTurnAndAwait(
+                        userPrompt = taskPrompt,
+                        trigger = TurnTrigger.USER_VOICE
+                    )
+                },
+                onSyncGpsLocation = {
+                    syncGpsLocationIfAvailable()
+                },
+                onHeadsetModeCommand = { action, activeSensing ->
+                    handleHeadsetModeToolAction(action, activeSensing)
+                }
             )
             headsetAndButtonManager = HeadsetAndButtonManager(
                 context = appCtx,
@@ -174,8 +217,48 @@ object AndeeRuntime {
                     geminiLiveEngine.uiState.value.connectionState == GeminiLiveConnectionState.THINKING_TOOL ||
                     orchestrator.screenOverlayState.value !is ScreenControlOverlayState.Hidden
             }
+            DeviceLocationSyncHelper.registerGpsProviderWatcher(appCtx) {
+                permissionsController.refresh()
+                if (settingsState.value.gpsAutoLocationEnabled &&
+                    DeviceLocationSyncHelper.hasLocationPermission(appCtx)
+                ) {
+                    appScope.launch(Dispatchers.IO) {
+                        syncGpsLocationIfAvailable()
+                    }
+                }
+            }
             initialized = true
         }
+    }
+
+    suspend fun syncGpsLocationIfAvailable(): Result<GpsLocationSyncResult> {
+        if (!initialized) {
+            return Result.failure(IllegalStateException("Runtime belum siap."))
+        }
+        val res = DeviceLocationSyncHelper.detectCurrentLocation(appContextRef)
+        res.onSuccess { gps ->
+            settingsRepository.setPostalLocationReference(
+                postalCode = "",
+                countryCode = gps.countryCode,
+                locationSummary = gps.displaySummary,
+                timeZoneId = gps.timeZoneId,
+                latitude = gps.latitude,
+                longitude = gps.longitude,
+                source = gps.sourceLabel
+            )
+            repository.replacePinnedReferenceMemory(
+                title = "Referensi Lokasi Pengguna (GPS Otomatis)",
+                content = "${gps.displaySummary} (zona ${gps.timeZoneId}, sumber ${gps.sourceLabel}, koordinat ${"%.4f".format(java.util.Locale.US, gps.latitude)}, ${"%.4f".format(java.util.Locale.US, gps.longitude)}).",
+                category = "Referensi"
+            )
+            repository.logTimeline(
+                source = "REFERENCE",
+                summary = "Lokasi GPS: ${gps.cityOrRegency.ifBlank { gps.displaySummary }}",
+                detail = "${gps.displaySummary} (${gps.sourceLabel})",
+                status = "OK"
+            )
+        }
+        return res
     }
 
     private fun handleHeadsetModeToolAction(action: String, activeSensing: Boolean?): String {

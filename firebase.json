@@ -1,0 +1,11 @@
+{
+  "firestore": {
+    "database": "ai-studio-android-andee-f024d8f8-d480-4c66-8034-314e202b13ed",
+    "rules": "firestore.rules"
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8085
+    }
+  }
+}

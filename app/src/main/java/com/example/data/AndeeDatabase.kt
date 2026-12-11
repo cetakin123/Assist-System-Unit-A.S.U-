@@ -192,6 +192,9 @@ interface ScheduledTaskDao {
     @Query("SELECT * FROM scheduled_tasks ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<ScheduledTaskEntity>>
 
+    @Query("SELECT * FROM scheduled_tasks ORDER BY createdAt DESC")
+    suspend fun getAll(): List<ScheduledTaskEntity>
+
     @Query("SELECT * FROM scheduled_tasks WHERE isEnabled = 1")
     suspend fun getEnabledTasks(): List<ScheduledTaskEntity>
 
@@ -212,6 +215,9 @@ interface ScheduledTaskDao {
 interface AgentSkillDao {
     @Query("SELECT * FROM agent_skills ORDER BY isEnabled DESC, successCount DESC, updatedAt DESC")
     fun observeAll(): Flow<List<AgentSkillEntity>>
+
+    @Query("SELECT * FROM agent_skills ORDER BY isEnabled DESC, successCount DESC, updatedAt DESC")
+    suspend fun getAll(): List<AgentSkillEntity>
 
     @Query("SELECT * FROM agent_skills WHERE isEnabled = 1 ORDER BY successCount DESC, updatedAt DESC")
     suspend fun getEnabledSkills(): List<AgentSkillEntity>

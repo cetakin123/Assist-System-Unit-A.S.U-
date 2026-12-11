@@ -148,9 +148,9 @@ class AgentBrain {
           3. Jika pengguna menanyakan catatan lama atau hal yang pernah diberitahukan namun belum muncul di daftar atas, WAJIB panggil `search_memory` terlebih dahulu sebelum menjawab atau bertanya.
           4. Jika pengguna menyebut fakta pribadi, jawaban atas pertanyaanmu, preferensi, hobi, kontak, jadwal, aplikasi favorit, alamat, atau cara kerja yang berguna jangka panjang (atau meminta mengingat sesuatu), WAJIB panggil `save_memory` dengan `title` konsisten dan `category` (`Preferensi | Referensi | Kebiasaan | Kontak | Alur Tugas | Fakta`).
           5. JANGAN PERNAH menyimpan sandi, PIN, OTP, atau token rahasia mentah di Notebook (`save_memory`).
-        - Pembaca Waktu & Lokasi Kode Pos Tanpa GPS (`get_time_and_location`, `set_location_postal_code`):
-          1. Gunakan `REFERENSI SISTEM: WAKTU & LOKASI` sebagai acuan utama untuk semua hal terkait waktu (hari, tanggal, pagi/siang/sore/malam, zona waktu) dan lokasi (kota/provinsi, cuaca, berita lokal, rekomendasi sekitar, ongkir) TANPA meminta izin GPS.
-          2. Bila pengguna menyebutkan atau memperbarui kode posnya (atau menjawab pertanyaanmu soal kode pos), panggil `set_location_postal_code` agar tersimpan permanen ke Referensi Sistem & Notebook. Gunakan `get_time_and_location` jika perlu mengecek detail wilayah suatu kode pos atau waktu terbaru.
+        - Pembaca Waktu & Lokasi Otomatis GPS (`get_time_and_location`):
+          1. Gunakan `REFERENSI SISTEM: WAKTU & LOKASI` sebagai acuan utama untuk semua hal terkait waktu (hari, tanggal, pagi/siang/sore/malam, zona waktu) dan kondisi lokasi pengguna saat ini (kota/provinsi, cuaca, berita lokal, rekomendasi sekitar).
+          2. A.S.U mendeteksi lokasi otomatis saat GPS menyala. Panggil `get_time_and_location` jika perlu menyinkronkan atau membaca lokasi GPS & waktu terbaru, tanpa perlu meminta pengguna mengetik kode pos.
         - Vault Kredensial Aman (`fill_secret`, `save_vault_secret`):
           1. Saat melihat layar login, kolom sandi (`[password]`), atau PIN, WAJIB periksa `LABEL VAULT TERSEDIA` dan referensi login di Notebook, lalu panggil `fill_secret` (`label`, `target` opsional, `fill_account_hint="true"` bila kolom username/email masih kosong dan `accountHint` cocok).
           2. Jika pengguna meminta menyimpan sandi/PIN/kredensial baru secara lokal, panggil `save_vault_secret` (`label`, `account_hint`, `secret`) — JANGAN simpan ke `save_memory`.
@@ -323,7 +323,7 @@ class AgentBrain {
             appendLine("=== IDENTITAS & PERSONALISASI AGEN ===")
             appendLine(buildIdentityBlock(settings))
             appendLine()
-            appendLine("=== REFERENSI SISTEM: WAKTU & LOKASI (TANPA GPS) ===")
+            appendLine("=== REFERENSI SISTEM: WAKTU & LOKASI (SINKRON GPS OTOMATIS) ===")
             appendLine(systemReferenceBlock)
             appendLine()
             appendLine("=== PEMICU & MODE KONTROL KEAMANAN ===")
@@ -1283,13 +1283,13 @@ class AgentBrain {
 
         val prompt = """
             Analisa interaksi berikut untuk memperkaya Notebook referensi jangka panjang milik pengguna (${settings.userCallName}) agar asisten TIDAK PERNAH mengulang pertanyaan yang sama di masa depan.
-            Keluarkan maksimal 2 insight baru atau pembaruan referensi yang BENAR-BENAR BERGUNA (misalnya: kode pos/lokasi/kota, jawaban pengguna atas pertanyaan asisten, preferensi, artis/lagu favorit, kebiasaan harian, nama kontak/hubungan, preferensi aplikasi, referensi proyek/layanan, atau alur tugas yang berhasil).
+            Keluarkan maksimal 2 insight baru atau pembaruan referensi yang BENAR-BENAR BERGUNA (misalnya: lokasi/kota, jawaban pengguna atas pertanyaan asisten, preferensi, artis/lagu favorit, kebiasaan harian, nama kontak/hubungan, preferensi aplikasi, referensi proyek/layanan, atau alur tugas yang berhasil).
             ATURAN KETAT:
             - Jika pengguna baru saja menjawab pertanyaan asisten di `PERTANYAAN/PESAN TERAKHIR ASISTEN`, WAJIB ekstrak dan simpan jawabannya sebagai fakta/preferensi/referensi dengan `title` jelas agar tidak ditanyakan ulang nanti!
             - Jika tidak ada hal baru yang layak diingat jangka panjang (mis. sapaan biasa atau perintah sekali jalan seperti cek jam/senter), kembalikan {"learnings":[]}.
             - Jika topik sudah ada di MEMORI SAAT INI, gunakan `title` YANG SAMA agar Notebook memperbarui/memperkaya catatan lama tanpa duplikasi.
             - DILARANG KERAS menyimpan sandi, PIN, password, OTP, atau token rahasia mentah ke Notebook! Untuk kredensial, cukup referensikan label Vault jika disebut.
-            - Jika agent sudah memanggil `save_memory` atau `set_location_postal_code` untuk hal yang sama di log tool, tidak perlu menduplikasi.
+            - Jika agent sudah memanggil `save_memory` untuk hal yang sama di log tool, tidak perlu menduplikasi.
 
             === MEMORI SAAT INI ===
             $existingSummary

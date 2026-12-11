@@ -213,21 +213,22 @@ object TimeLocationReferenceHelper {
                 val refTime = readCurrentTimeReference(refTz, nowMillis)
                 appendLine("- Waktu Wilayah Referensi: ${refTime.toSummaryLine()}")
             }
+            val summary = settings.referenceLocationSummary.trim()
             val postal = settings.referencePostalCode.trim()
-            if (postal.isNotEmpty()) {
-                val summary = settings.referenceLocationSummary.trim().ifBlank { "Kode Pos $postal" }
-                val source = settings.referenceLocationSource.trim().ifBlank { "Kode Pos Non-GPS" }
+            if (summary.isNotEmpty() || postal.isNotEmpty()) {
+                val resolvedSummary = summary.ifBlank { "Kode Pos $postal" }
+                val source = settings.referenceLocationSource.trim().ifBlank { "GPS Otomatis" }
                 val coordText = if (includeDetailedCoordinates &&
                     settings.referenceLatitude != null &&
                     settings.referenceLongitude != null
                 ) {
-                    " | Titik perkiraan kode pos: ${"%.4f".format(Locale.US, settings.referenceLatitude)}, ${"%.4f".format(Locale.US, settings.referenceLongitude)} (Non-GPS)"
+                    " (${"%.4f".format(Locale.US, settings.referenceLatitude)}, ${"%.4f".format(Locale.US, settings.referenceLongitude)})"
                 } else {
-                    " (Non-GPS)"
+                    ""
                 }
-                append("- Lokasi Referensi Pengguna: Kode Pos $postal — $summary [$source]$coordText")
+                append("- Lokasi Pengguna Saat Ini: $resolvedSummary [Sumber: $source]$coordText")
             } else {
-                append("- Lokasi Referensi Pengguna: Belum ada kode pos tersimpan (Non-GPS). Jika tugas membutuhkan lokasi dan belum ada di Notebook, tanyakan kode pos pengguna cukup SEKALI lalu simpan dengan `set_location_postal_code`.")
+                append("- Lokasi Pengguna Saat Ini: Belum terdeteksi. Minta pengguna menyalakan GPS atau memberi izin lokasi agar A.S.U dapat menyesuaikan konteks lokasi saat ini.")
             }
         }.trimEnd()
     }

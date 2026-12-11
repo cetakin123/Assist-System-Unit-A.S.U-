@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Psychology
@@ -63,6 +64,11 @@ import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.WbSunny
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -169,6 +175,14 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
         private const val KEY_DISMISSED_WHILE_HIDDEN = "orb_dismissed_while_hidden"
         private const val KEY_ORB_CENTER_X = "orb_center_x"
         private const val KEY_ORB_CENTER_Y = "orb_center_y"
+
+        private val _temporarilyHiddenForBanking = MutableStateFlow(false)
+        val temporarilyHiddenForBanking: kotlinx.coroutines.flow.StateFlow<Boolean> =
+            _temporarilyHiddenForBanking.asStateFlow()
+
+        fun setTemporarilyHiddenForSensitiveApp(hidden: Boolean) {
+            _temporarilyHiddenForBanking.value = hidden
+        }
 
         fun canScheduleBackgroundFgsRestart(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
             sdkInt < Build.VERSION_CODES.S
@@ -556,6 +570,8 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
     private val _collapseRevision = MutableStateFlow(0)
     private var explicitStopRequested = false
     private var hasEnteredForeground = false
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var bankingObserverJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -580,16 +596,38 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
                 lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
             }
         }
-        val overlayAttached = attachOverlay()
-        if (!overlayAttached) {
-            explicitStopRequested = true
-            setOrbPreferredAlive(applicationContext, false)
-            AndeeRuntime.setFloatingOrbRunning(false)
-            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-            stopSelf()
-            return
+        if (!_temporarilyHiddenForBanking.value) {
+            val overlayAttached = attachOverlay()
+            if (!overlayAttached) {
+                explicitStopRequested = true
+                setOrbPreferredAlive(applicationContext, false)
+                AndeeRuntime.setFloatingOrbRunning(false)
+                runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                stopSelf()
+                return
+            }
         }
+        startBankingSafetyObserver()
         AndeeRuntime.setFloatingOrbRunning(true)
+    }
+
+    private fun startBankingSafetyObserver() {
+        bankingObserverJob?.cancel()
+        bankingObserverJob = serviceScope.launch {
+            _temporarilyHiddenForBanking.collect { hidden ->
+                if (hidden) {
+                    detachOverlayOnly()
+                } else if (!explicitStopRequested && canDrawOverlaysSafe(this@FloatingOrbService)) {
+                    attachOverlay()
+                }
+            }
+        }
+    }
+
+    private fun detachOverlayOnly() {
+        overlayView?.let { runCatching { windowManager?.removeView(it) } }
+        overlayView = null
+        windowLayoutParams = null
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -618,7 +656,7 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
         }
         setOrbPreferredAlive(applicationContext, true)
         runCatching { AndeeRuntime.ensureInitialized(applicationContext) }
-        if (overlayView == null && !attachOverlay()) {
+        if (!_temporarilyHiddenForBanking.value && overlayView == null && !attachOverlay()) {
             explicitStopRequested = true
             setOrbPreferredAlive(applicationContext, false)
             AndeeRuntime.setFloatingOrbRunning(false)
@@ -841,6 +879,15 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
                                 startActivity(launch)
                             }
                         },
+                        onOpenLiveMode = {
+                            runCatching {
+                                val launch = Intent(this@FloatingOrbService, MainActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                    putExtra(MainActivity.EXTRA_OPEN_LIVE_MODE, true)
+                                }
+                                startActivity(launch)
+                            }
+                        },
                         onCloseOrb = {
                             explicitStopRequested = true
                             setDismissedWhileHidden(applicationContext, true)
@@ -883,9 +930,9 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
     }
 
     override fun onDestroy() {
-        overlayView?.let { runCatching { windowManager?.removeView(it) } }
-        overlayView = null
-        windowLayoutParams = null
+        bankingObserverJob?.cancel()
+        serviceScope.cancel()
+        detachOverlayOnly()
         val state = lifecycleRegistry.currentState
         if (state.isAtLeast(Lifecycle.State.RESUMED)) {
             runCatching { lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE) }
@@ -933,6 +980,7 @@ private fun FloatingOrbOverlayContent(
     onDragToCenter: (centerX: Int, centerY: Int) -> Unit,
     onDragFinished: () -> Unit,
     onOpenMainApp: () -> Unit,
+    onOpenLiveMode: () -> Unit,
     onCloseOrb: () -> Unit
 ) {
     val settings by AndeeRuntime.settingsState.collectAsStateWithLifecycle()
@@ -1144,6 +1192,21 @@ private fun FloatingOrbOverlayContent(
                                 AndeeRuntime.settingsRepository.setFloatingOrbMenuLayout(next)
                             }
                         }
+                    }
+                )
+            )
+
+            add(
+                OrbQuickMenuEntry(
+                    id = "live_mode",
+                    icon = Icons.Filled.Face,
+                    label = "Live",
+                    contentDescription = "Pindah cepat ke mode A.S.U Live",
+                    tint = Color(0xFF00E5FF),
+                    testTag = "btn_orb_live_mode",
+                    onClick = {
+                        expanded = false
+                        onOpenLiveMode()
                     }
                 )
             )

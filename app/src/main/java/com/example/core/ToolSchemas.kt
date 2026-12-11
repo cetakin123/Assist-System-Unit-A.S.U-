@@ -225,9 +225,9 @@ object ToolSchemas {
         ),
         ToolSpec(
             name = "get_time_and_location",
-            description = "Membaca waktu & zona waktu saat ini serta referensi lokasi berdasarkan kode pos tersimpan (atau cek kode pos tertentu) tanpa menggunakan GPS.",
+            description = "Membaca waktu & zona waktu saat ini serta menyinkronkan lokasi perangkat secara otomatis melalui GPS jika diaktifkan.",
             parameters = mapOf(
-                "postal_code" to "Kode pos opsional jika ingin mengecek wilayah kode pos tertentu",
+                "postal_code" to "Kode pos opsional (hanya jika pengguna secara spesifik menanyakan wilayah kode pos tertentu)",
                 "country_code" to "Kode negara ISO 2 huruf (opsional, default ID)"
             )
         ),
