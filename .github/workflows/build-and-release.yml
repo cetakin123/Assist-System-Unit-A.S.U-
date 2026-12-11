@@ -39,17 +39,30 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Accept Android SDK licenses
+      - name: Accept Android SDK licenses & install SDK 36.1
         shell: bash
         run: |
+          set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           if [ -n "$SDK_ROOT" ]; then
-            mkdir -p "$SDK_ROOT/licenses" 2>/dev/null || sudo mkdir -p "$SDK_ROOT/licenses" 2>/dev/null || true
-            chmod -R u+rwX "$SDK_ROOT/licenses" 2>/dev/null || sudo chown -R "$(id -un):$(id -gn)" "$SDK_ROOT/licenses" 2>/dev/null || true
+            if [ ! -w "$SDK_ROOT" ]; then
+              sudo chown -R "$(id -un):$(id -gn)" "$SDK_ROOT" 2>/dev/null || true
+            fi
+            mkdir -p "$SDK_ROOT/licenses"
+            chmod -R u+rwX "$SDK_ROOT/licenses" 2>/dev/null || true
+            printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n' > "$SDK_ROOT/licenses/android-sdk-license"
+            printf '\n84831b9409646a918e30573bab4c9c91346d8abd\n' > "$SDK_ROOT/licenses/android-sdk-preview-license"
+            printf '\n33b6a2b64607f11b759f320ef9dff4ae5c47d97a\n' > "$SDK_ROOT/licenses/google-gdk-license"
+            printf '\n601085b94cd77f0b54ff86406957099ebe79c4d6\n' > "$SDK_ROOT/licenses/android-googletv-license"
             SDK_MGR=$(find "$SDK_ROOT" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)
             if [ -n "$SDK_MGR" ] && [ -x "$SDK_MGR" ]; then
-              yes | "$SDK_MGR" --licenses > /dev/null 2>&1 || true
+              yes | "$SDK_MGR" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
+              "$SDK_MGR" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || \
+                "$SDK_MGR" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0" || true
             fi
+            echo "Android SDK contents ($SDK_ROOT):"
+            ls -1 "$SDK_ROOT/platforms" 2>/dev/null || true
+            ls -1 "$SDK_ROOT/build-tools" 2>/dev/null || true
           fi
 
       - name: Set up Gradle 9.3.1
@@ -306,11 +319,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test -f debug.keystore || { echo "::error::debug.keystore tidak ditemukan"; exit 1; }
+          GRADLE_ARGS=(
+            ":app:assembleDebug"
+            "--no-daemon"
+            "--no-configuration-cache"
+            "--max-workers=2"
+            "--console=plain"
+            "--stacktrace"
+            "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+          )
           if command -v gradle >/dev/null 2>&1; then
-            gradle :app:assembleDebug --no-daemon --stacktrace
+            gradle "${GRADLE_ARGS[@]}"
           else
             chmod +x gradlew
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew "${GRADLE_ARGS[@]}"
           fi
 
       - name: Prepare & verify APK output
