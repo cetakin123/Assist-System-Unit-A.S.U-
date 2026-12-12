@@ -327,6 +327,9 @@ jobs:
         run: |
           set -euo pipefail
           test -f debug.keystore || { echo "::error::debug.keystore tidak ditemukan"; exit 1; }
+          if [ ! -f .env.example ] && [ ! -f .env ]; then
+            touch .env.example
+          fi
           chmod +x gradlew
           GRADLE_ARGS=(
             ":app:assembleDebug"

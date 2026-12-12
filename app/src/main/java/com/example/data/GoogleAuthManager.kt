@@ -10,7 +10,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -83,9 +82,7 @@ class GoogleAuthManager(private val appContext: Context) {
         }
 
         val activity = activityContext.findActivity() ?: return Result.success(null)
-        val serverClientId = runCatching {
-            activity.getString(R.string.default_web_client_id)
-        }.getOrNull().orEmpty()
+        val serverClientId = resolveDefaultWebClientId(activity)
         if (serverClientId.isBlank()) {
             return Result.success(null)
         }
@@ -142,11 +139,9 @@ class GoogleAuthManager(private val appContext: Context) {
             return Result.failure(IllegalStateException(msg))
         }
 
-        val serverClientId = runCatching {
-            activity.getString(R.string.default_web_client_id)
-        }.getOrNull().orEmpty()
+        val serverClientId = resolveDefaultWebClientId(activity)
         if (serverClientId.isBlank()) {
-            val msg = "Konfigurasi Google Client ID belum tersedia."
+            val msg = "Konfigurasi Google Client ID belum tersedia. Pastikan google-services.json aktif saat build APK."
             _authState.value = AuthUiState.Error(msg)
             return Result.failure(IllegalStateException(msg))
         }
@@ -211,4 +206,14 @@ class GoogleAuthManager(private val appContext: Context) {
             _authState.value = AuthUiState.Idle
         }
     }
+
+    private fun resolveDefaultWebClientId(context: Context): String = runCatching {
+        @Suppress("DiscouragedApi")
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId != 0) context.getString(resId) else ""
+    }.getOrNull().orEmpty()
 }
