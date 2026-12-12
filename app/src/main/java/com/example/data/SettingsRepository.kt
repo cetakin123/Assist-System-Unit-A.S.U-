@@ -325,7 +325,9 @@ class SettingsRepository(private val context: Context) {
             if (trimmed.isEmpty()) return ""
             val withScheme = when {
                 trimmed.startsWith("http://", ignoreCase = true) ||
-                    trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                    trimmed.startsWith("https://", ignoreCase = true) ||
+                    trimmed.startsWith("ws://", ignoreCase = true) ||
+                    trimmed.startsWith("wss://", ignoreCase = true) -> trimmed
                 trimmed.startsWith("localhost", ignoreCase = true) ||
                     trimmed.startsWith("127.0.0.1") ||
                     trimmed.startsWith("10.") ||
@@ -342,7 +344,14 @@ class SettingsRepository(private val context: Context) {
             val suffixPart = if (splitIdx != null) withScheme.substring(splitIdx) else ""
             val lowerPath = basePart.lowercase()
 
+            val isExplicitWsScheme = lowerPath.startsWith("ws://") || lowerPath.startsWith("wss://")
+            val isRealtimePath = lowerPath.endsWith("/realtime") ||
+                lowerPath.endsWith("/ws") ||
+                lowerPath.endsWith("/live") ||
+                lowerPath.contains("bidigeneratecontent")
+
             val normalizedPath = when {
+                isExplicitWsScheme || isRealtimePath -> basePart
                 lowerPath.endsWith("/chat/completions") ||
                     lowerPath.endsWith("/completions") ||
                     lowerPath.endsWith("/responses") ||
@@ -357,13 +366,54 @@ class SettingsRepository(private val context: Context) {
             return normalizedPath + suffixPart
         }
 
+        fun isWebSocketLiveEndpoint(rawUrl: String): Boolean {
+            val normalized = normalizeEndpointUrl(rawUrl)
+            if (normalized.isBlank()) return false
+            val lower = normalized.substringBefore('?').substringBefore('#').lowercase().trimEnd('/')
+            return lower.startsWith("ws://") ||
+                lower.startsWith("wss://") ||
+                lower.endsWith("/realtime") ||
+                lower.endsWith("/ws") ||
+                lower.endsWith("/live") ||
+                lower.contains("bidigeneratecontent")
+        }
+
+        fun toWebSocketUrl(rawUrl: String): String {
+            val normalized = normalizeEndpointUrl(rawUrl)
+            if (normalized.isBlank()) return ""
+            return when {
+                normalized.startsWith("https://", ignoreCase = true) ->
+                    "wss://" + normalized.substring(8)
+                normalized.startsWith("http://", ignoreCase = true) ->
+                    "ws://" + normalized.substring(7)
+                else -> normalized
+            }
+        }
+
+        fun toHttpEquivUrl(rawUrl: String): String {
+            val normalized = normalizeEndpointUrl(rawUrl)
+            if (normalized.isBlank()) return ""
+            return when {
+                normalized.startsWith("wss://", ignoreCase = true) ->
+                    "https://" + normalized.substring(6)
+                normalized.startsWith("ws://", ignoreCase = true) ->
+                    "http://" + normalized.substring(5)
+                else -> normalized
+            }
+        }
+
         fun deriveModelsUrl(rawEndpointUrl: String): String {
-            val normalized = normalizeEndpointUrl(rawEndpointUrl)
+            val normalized = toHttpEquivUrl(rawEndpointUrl)
             if (normalized.isBlank()) return ""
             val queryIdx = normalized.indexOf('?')
             val basePart = (if (queryIdx >= 0) normalized.substring(0, queryIdx) else normalized).trimEnd('/')
             val queryPart = if (queryIdx >= 0) normalized.substring(queryIdx) else ""
             val lower = basePart.lowercase()
+
+            val isRealtimePath = lower.endsWith("/realtime") ||
+                lower.endsWith("/ws") ||
+                lower.endsWith("/live") ||
+                lower.contains("bidigeneratecontent")
 
             val modelsPath = when {
                 lower.endsWith("/chat/completions") ->
@@ -372,13 +422,24 @@ class SettingsRepository(private val context: Context) {
                     basePart.dropLast("/completions".length) + "/models"
                 lower.endsWith("/responses") ->
                     basePart.dropLast("/responses".length) + "/models"
+                lower.endsWith("/realtime") ->
+                    basePart.dropLast("/realtime".length) + "/models"
+                lower.endsWith("/ws") ->
+                    basePart.dropLast("/ws".length) + "/models"
+                lower.endsWith("/live") ->
+                    basePart.dropLast("/live".length) + "/models"
                 lower.endsWith("/api/chat") ->
                     basePart.dropLast("/api/chat".length) + "/api/tags"
                 lower.endsWith("/messages") ->
                     basePart.dropLast("/messages".length) + "/models"
                 else -> "$basePart/models"
             }
-            return modelsPath + queryPart
+            val effectiveQuery = if (isRealtimePath && !queryPart.contains("api-version=", ignoreCase = true)) {
+                ""
+            } else {
+                queryPart
+            }
+            return modelsPath + effectiveQuery
         }
 
         fun isLikelyChatModel(modelId: String): Boolean {
@@ -397,6 +458,12 @@ class SettingsRepository(private val context: Context) {
         fun suggestModelsForUrl(rawUrl: String): List<String> {
             val lower = rawUrl.lowercase()
             return when {
+                lower.contains("realtime") || lower.startsWith("ws://") || lower.startsWith("wss://") -> listOf(
+                    "gpt-4o-realtime-preview",
+                    "gpt-4o-mini-realtime-preview",
+                    "gpt-realtime",
+                    "gpt-4o-mini"
+                )
                 lower.contains("deepseek") -> listOf("deepseek-chat", "deepseek-reasoner")
                 lower.contains("openrouter.ai") -> listOf(
                     "openai/gpt-4o-mini",

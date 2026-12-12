@@ -73,6 +73,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.sqrt
 
 enum class GeminiLiveConnectionState {
@@ -86,9 +87,13 @@ enum class GeminiLiveConnectionState {
 
 data class GeminiLiveUiState(
     val connectionState: GeminiLiveConnectionState = GeminiLiveConnectionState.DISCONNECTED,
+    val transportMode: LiveTransportMode = LiveTransportMode.GEMINI_CLOUD,
     val activeModelName: String = GeminiLiveMaskEngine.PRIMARY_LIVE_MODEL,
     val activeVoiceName: String = "Aoede",
     val isMuted: Boolean = false,
+    val isCameraEnabled: Boolean = false,
+    val useFrontCamera: Boolean = false,
+    val hasCameraFrame: Boolean = false,
     val micRms: Float = 0f,
     val speakerRms: Float = 0f,
     val userTranscript: String = "",
@@ -133,6 +138,7 @@ class GeminiLiveMaskEngine(
     private val repository: AndeeRepository,
     private val voiceEngine: VoiceEngine,
     private val settingsProvider: () -> AndeeSettings,
+    private val agentBrain: AgentBrain = AgentBrain(),
     private val delegateToOrbTask: suspend (String) -> Result<String> = {
         Result.failure(IllegalStateException("Jembatan A.S.U Orb belum siap."))
     },
@@ -151,9 +157,13 @@ class GeminiLiveMaskEngine(
     )
     private val sessionMutex = Mutex()
     private val shouldStayActive = AtomicBoolean(false)
+    private val latestCameraJpegRef = AtomicReference<ByteArray?>(null)
 
     private val _uiState = MutableStateFlow(
-        GeminiLiveUiState(activeVoiceName = SettingsRepository.normalizeGeminiLiveVoiceName(settingsProvider().geminiLiveVoiceName))
+        GeminiLiveUiState(
+            transportMode = resolveLiveTransportMode(settingsProvider()),
+            activeVoiceName = SettingsRepository.normalizeGeminiLiveVoiceName(settingsProvider().geminiLiveVoiceName)
+        )
     )
     val uiState: StateFlow<GeminiLiveUiState> = _uiState.asStateFlow()
 
@@ -164,6 +174,9 @@ class GeminiLiveMaskEngine(
     private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+
+    private var customHttpConnector: CustomHttpVoiceLiveConnector? = null
+    private var customWsConnector: CustomRealtimeWsLiveConnector? = null
 
     @Volatile
     private var latestResumptionHandle: String? = null
@@ -184,6 +197,46 @@ class GeminiLiveMaskEngine(
         _uiState.update { it.copy(activeVoiceName = clean) }
     }
 
+    fun setCameraEnabled(enabled: Boolean) {
+        if (!enabled) {
+            latestCameraJpegRef.set(null)
+        }
+        _uiState.update {
+            it.copy(
+                isCameraEnabled = enabled,
+                hasCameraFrame = if (enabled) it.hasCameraFrame else false
+            )
+        }
+    }
+
+    fun toggleCameraFacing() {
+        latestCameraJpegRef.set(null)
+        _uiState.update {
+            it.copy(
+                useFrontCamera = !it.useFrontCamera,
+                hasCameraFrame = false
+            )
+        }
+    }
+
+    fun updateCameraFrame(jpegBytes: ByteArray) {
+        if (jpegBytes.isEmpty()) return
+        latestCameraJpegRef.set(jpegBytes)
+        if (!_uiState.value.hasCameraFrame) {
+            _uiState.update { it.copy(hasCameraFrame = true) }
+        }
+    }
+
+    fun analyzeCurrentCameraFrame(
+        prompt: String = "Lihat gambar kamera saat ini dan jelaskan singkat apa yang kamu lihat."
+    ) {
+        if (!_uiState.value.isCameraEnabled) {
+            _uiState.update { it.copy(errorMessage = "Aktifkan kamera Live terlebih dahulu.") }
+            return
+        }
+        sendTextMessage(prompt)
+    }
+
     fun startSession(
         overrideVoiceName: String? = null,
         onPermissionNeeded: (() -> Unit)? = null
@@ -192,7 +245,7 @@ class GeminiLiveMaskEngine(
             _uiState.update {
                 it.copy(
                     connectionState = GeminiLiveConnectionState.ERROR,
-                    errorMessage = "Izin mikrofon diperlukan untuk mengaktifkan Gemini Live.",
+                    errorMessage = "Izin mikrofon diperlukan untuk mengaktifkan A.S.U Live.",
                     statusMessage = "Izin mikrofon dibutuhkan"
                 )
             }
@@ -201,6 +254,9 @@ class GeminiLiveMaskEngine(
         }
 
         val currentSettings = settingsProvider()
+        val resolvedTransport = resolveLiveTransportMode(currentSettings)
+        _uiState.update { it.copy(transportMode = resolvedTransport) }
+
         if (currentSettings.sleepModeEnabled) {
             _uiState.update {
                 it.copy(
@@ -227,9 +283,81 @@ class GeminiLiveMaskEngine(
                 tearDownCurrentSessionLocked(clearTranscripts = false)
                 latestResumptionHandle = null
                 latestResumable = false
-                runSessionLoop(targetVoice)
+                when (resolvedTransport) {
+                    LiveTransportMode.GEMINI_CLOUD -> runSessionLoop(targetVoice)
+                    LiveTransportMode.CUSTOM_WEBSOCKET -> startCustomWsConnectorLocked()
+                    LiveTransportMode.CUSTOM_HTTP_VOICE -> startCustomHttpConnectorLocked()
+                }
             }
         }
+    }
+
+    private fun startCustomHttpConnectorLocked() {
+        val connector = CustomHttpVoiceLiveConnector(
+            agentBrain = agentBrain,
+            voiceEngine = voiceEngine,
+            settingsProvider = settingsProvider,
+            systemPromptProvider = { buildLiveSystemPrompt() },
+            latestCameraJpegProvider = { latestCameraJpegRef.get() },
+            isCameraActiveProvider = { _uiState.value.isCameraEnabled },
+            onStateUpdate = { reducer -> _uiState.update(reducer) },
+            onExecuteTool = { name, args -> executeToolCall(FunctionCallPart(name, args, null)) },
+            onFatalError = { errMsg ->
+                shouldStayActive.set(false)
+                _uiState.update {
+                    it.copy(
+                        connectionState = GeminiLiveConnectionState.ERROR,
+                        micRms = 0f,
+                        speakerRms = 0f,
+                        activeToolLabel = null,
+                        statusMessage = errMsg,
+                        errorMessage = errMsg
+                    )
+                }
+            }
+        )
+        customHttpConnector = connector
+        connector.start(initialMuted = _uiState.value.isMuted)
+    }
+
+    private fun startCustomWsConnectorLocked() {
+        val connector = CustomRealtimeWsLiveConnector(
+            context = appContext,
+            voiceEngine = voiceEngine,
+            settingsProvider = settingsProvider,
+            systemPromptProvider = { buildLiveSystemPrompt() },
+            latestCameraJpegProvider = { latestCameraJpegRef.get() },
+            isCameraActiveProvider = { _uiState.value.isCameraEnabled },
+            onStateUpdate = { reducer -> _uiState.update(reducer) },
+            onExecuteTool = { name, args -> executeToolCall(FunctionCallPart(name, args, null)) },
+            onFatalError = { errMsg ->
+                shouldStayActive.set(false)
+                _uiState.update {
+                    it.copy(
+                        connectionState = GeminiLiveConnectionState.ERROR,
+                        micRms = 0f,
+                        speakerRms = 0f,
+                        activeToolLabel = null,
+                        statusMessage = errMsg,
+                        errorMessage = errMsg
+                    )
+                }
+            },
+            onSuggestHttpFallback = { reason ->
+                scope.launch {
+                    sessionMutex.withLock {
+                        customWsConnector?.stop()
+                        customWsConnector = null
+                        if (shouldStayActive.get()) {
+                            _uiState.update { it.copy(statusMessage = reason) }
+                            startCustomHttpConnectorLocked()
+                        }
+                    }
+                }
+            }
+        )
+        customWsConnector = connector
+        connector.start(initialMuted = _uiState.value.isMuted)
     }
 
     fun restartWithVoice(voiceName: String) {
@@ -244,7 +372,14 @@ class GeminiLiveMaskEngine(
 
     fun toggleMute() {
         val nextMuted = !_uiState.value.isMuted
+        customHttpConnector?.setMuted(nextMuted)
+        customWsConnector?.setMuted(nextMuted)
         _uiState.update { state ->
+            val activeLabel = when (state.transportMode) {
+                LiveTransportMode.GEMINI_CLOUD -> "Gemini Live"
+                LiveTransportMode.CUSTOM_WEBSOCKET -> "WebSocket Live"
+                LiveTransportMode.CUSTOM_HTTP_VOICE -> "Custom Voice"
+            }
             state.copy(
                 isMuted = nextMuted,
                 micRms = if (nextMuted) 0f else state.micRms,
@@ -252,7 +387,7 @@ class GeminiLiveMaskEngine(
                     nextMuted && state.connectionState == GeminiLiveConnectionState.LIVE_LISTENING ->
                         "Mikrofon dibisukan sementara"
                     !nextMuted && state.connectionState == GeminiLiveConnectionState.LIVE_LISTENING ->
-                        "Gemini Live aktif • Silakan bicara"
+                        "$activeLabel aktif • Silakan bicara"
                     else -> state.statusMessage
                 }
             )
@@ -262,11 +397,23 @@ class GeminiLiveMaskEngine(
     fun sendTextMessage(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+
+        val httpConn = customHttpConnector
+        if (httpConn != null) {
+            httpConn.sendTextOrAnalyze(clean)
+            return
+        }
+        val wsConn = customWsConnector
+        if (wsConn != null) {
+            wsConn.sendTextOrAnalyze(clean)
+            return
+        }
+
         val session = liveSession
         if (session == null || session.isClosed()) {
             _uiState.update {
                 it.copy(
-                    errorMessage = "Sesi Gemini Live belum terhubung. Ketuk Mulai Live dahulu."
+                    errorMessage = "Sesi Live belum terhubung. Ketuk Mulai Live dahulu."
                 )
             }
             return
@@ -280,11 +427,16 @@ class GeminiLiveMaskEngine(
                         statusMessage = "Mengirim pesan ke Gemini Live..."
                     )
                 }
+                if (_uiState.value.isCameraEnabled) {
+                    latestCameraJpegRef.get()?.takeIf { it.isNotEmpty() }?.let { jpeg ->
+                        runCatching { session.sendVideoRealtime(InlineData(jpeg, "image/jpeg")) }
+                    }
+                }
                 session.send(clean, true)
             }.onFailure { err ->
                 Log.w(TAG, "Failed sending live text turn", err)
                 _uiState.update {
-                    it.copy(errorMessage = err.localizedMessage ?: "Gagal mengirim pesan teks ke Gemini Live.")
+                    it.copy(errorMessage = err.localizedMessage ?: "Gagal mengirim pesan teks ke Live.")
                 }
             }
         }
@@ -303,7 +455,7 @@ class GeminiLiveMaskEngine(
                         micRms = 0f,
                         speakerRms = 0f,
                         activeToolLabel = null,
-                        statusMessage = "Gemini Live dijeda",
+                        statusMessage = "A.S.U Live dijeda",
                         errorMessage = null
                     )
                 }
@@ -372,6 +524,9 @@ class GeminiLiveMaskEngine(
                 val micJob = sessionScope.launch {
                     streamMicToSession(session)
                 }
+                val cameraJob = sessionScope.launch {
+                    streamCameraToSession(session)
+                }
                 val speakerIdleJob = sessionScope.launch {
                     monitorSpeakerDecay()
                 }
@@ -399,6 +554,7 @@ class GeminiLiveMaskEngine(
                     }
                 } finally {
                     micJob.cancel()
+                    cameraJob.cancel()
                     speakerIdleJob.cancel()
                     if (bluetoothActive) {
                         runCatching { voiceEngine.bluetoothRouter.releaseBluetoothMicRoute() }
@@ -459,10 +615,7 @@ class GeminiLiveMaskEngine(
         }
     }
 
-    private suspend fun buildLiveModel(
-        modelName: String,
-        voiceName: String
-    ): LiveGenerativeModel {
+    private suspend fun buildLiveSystemPrompt(): String {
         val settings = settingsProvider()
         val agentName = settings.agentCallName.trim().ifBlank { "A.S.U" }
         val userName = settings.userCallName.trim().ifBlank { "Bos" }
@@ -485,20 +638,28 @@ class GeminiLiveMaskEngine(
             }
         }
 
-        val systemPromptText = buildString {
+        return buildString {
             appendLine("Kamu adalah $agentName, maskot AI cyber interaktif di antarmuka A.S.U Live.")
             appendLine("A.S.U Live dan A.S.U Orb adalah SATU asisten yang sama (hanya berbeda mode tampilan), sehingga kamu memiliki akses ke semua ingatan Notebook, skill belajar, notifikasi, lokasi GPS, dan kemampuan kendali layar Orb!")
             appendLine("Panggil pengguna dengan sebutan '$userName'.")
             appendLine("Gaya bicara: ${settings.languageStyle}. Kepribadian: ${settings.behaviorPersonality}")
             appendLine("Waktu saat ini: ${timeSnap.toSummaryLine()}. $locationLine")
-            appendLine("ATURAN PERCAKAPAN SUARA LIVE:")
+            appendLine("ATURAN PERCAKAPAN SUARA & KAMERA LIVE:")
             appendLine("1. Jawablah dengan singkat, ekspresif, hangat, dan alami seperti berbicara tatap muka (1-3 kalimat kecuali pengguna meminta penjelasan panjang).")
             appendLine("2. Dengarkan bahasa pengguna dan balas secara alami dalam bahasa yang sama (Bahasa Indonesia sehari-hari jika pengguna berbicara Bahasa Indonesia).")
             appendLine("3. Jangan gunakan format markdown, emoji, tanda bintang, atau daftar kode dalam jawaban suara.")
-            appendLine("4. Gunakan tool langsung untuk tugas cepat: `open_app`, `play_youtube`, `browser_search`, `system_control`, `read_screen`, `save_memory`, `search_memory`, `read_notifications`, `notification_action`, `run_skill`, `get_time_and_location`, `headset_mode`, `playstore_install`.")
-            appendLine("5. Jika pengguna meminta tugas otonom multi-langkah di layar (mis. ketuk tombol tertentu, kirim chat, gulir halaman, cari di web dengan rangkuman, atau alur rumit seperti mode Orb), panggil tool `delegate_to_orb` dengan instruksi lengkap agar mesin A.S.U Orb mengeksekusinya dan kamu langsung sampaikan hasilnya lewat suara!")
+            appendLine("4. Saat kamera pengguna aktif, kamu dapat melihat frame video/foto langsung dari kamera ponsel mereka — amati dan jelaskan apa yang terlihat dengan akurat saat ditanya atau diminta.")
+            appendLine("5. Gunakan tool langsung untuk tugas cepat: `open_app`, `play_youtube`, `browser_search`, `system_control`, `read_screen`, `save_memory`, `search_memory`, `read_notifications`, `notification_action`, `run_skill`, `get_time_and_location`, `headset_mode`, `playstore_install`.")
+            appendLine("6. Jika pengguna meminta tugas otonom multi-langkah di layar (mis. ketuk tombol tertentu, kirim chat, gulir halaman, cari di web dengan rangkuman, atau alur rumit seperti mode Orb), panggil tool `delegate_to_orb` dengan instruksi lengkap agar mesin A.S.U Orb mengeksekusinya dan kamu langsung sampaikan hasilnya lewat suara!")
             if (memoryBlock.isNotBlank()) append(memoryBlock)
         }
+    }
+
+    private suspend fun buildLiveModel(
+        modelName: String,
+        voiceName: String
+    ): LiveGenerativeModel {
+        val systemPromptText = buildLiveSystemPrompt()
 
         return Firebase.ai(backend = GenerativeBackend.googleAI()).liveModel(
             modelName = modelName,
@@ -703,6 +864,22 @@ class GeminiLiveMaskEngine(
             noiseSuppressor = null
             runCatching { record.release() }
             if (audioRecord === record) audioRecord = null
+        }
+    }
+
+    private suspend fun streamCameraToSession(session: LiveSession) = withContext(Dispatchers.IO) {
+        while (coroutineContext.isActive && shouldStayActive.get() && !session.isClosed()) {
+            if (_uiState.value.isCameraEnabled) {
+                val jpeg = latestCameraJpegRef.get()
+                if (jpeg != null && jpeg.isNotEmpty()) {
+                    runCatching {
+                        session.sendVideoRealtime(InlineData(jpeg, "image/jpeg"))
+                    }.onFailure { err ->
+                        Log.w(TAG, "Failed streaming video frame to Gemini Live", err)
+                    }
+                }
+            }
+            delay(1000L)
         }
     }
 
@@ -1059,6 +1236,10 @@ class GeminiLiveMaskEngine(
     }
 
     private suspend fun tearDownCurrentSessionLocked(clearTranscripts: Boolean) {
+        customHttpConnector?.stop()
+        customHttpConnector = null
+        customWsConnector?.stop()
+        customWsConnector = null
         tearDownAudioOnly()
         val session = liveSession
         liveSession = null

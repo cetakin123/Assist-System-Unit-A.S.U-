@@ -82,6 +82,7 @@ private data class EndpointPreset(
 
 private val endpointPresets = listOf(
     EndpointPreset("OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
+    EndpointPreset("OpenAI Realtime WS", "wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview", "gpt-4o-realtime-preview"),
     EndpointPreset("DeepSeek", "https://api.deepseek.com/chat/completions", "deepseek-chat"),
     EndpointPreset("OpenRouter", "https://openrouter.ai/api/v1/chat/completions", "openai/gpt-4o-mini"),
     EndpointPreset("Groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile"),
@@ -255,9 +256,17 @@ fun ActivityAndBrainScreen(
                                 modelManuallyEdited = false
                                 viewModel.clearCustomEndpointFeedback()
                             },
-                            label = { Text("OpenAI-Compatible URL") },
+                            label = { Text("Custom Endpoint URL (HTTP / WebSocket Live)") },
                             supportingText = {
-                                Text("Bisa base URL (mis. https://api.openai.com/v1) atau URL lengkap /chat/completions")
+                                val isWsPreview = urlInput.isNotBlank() &&
+                                    SettingsRepository.isWebSocketLiveEndpoint(urlInput)
+                                Text(
+                                    if (isWsPreview) {
+                                        "Mode A.S.U Live: Realtime WebSocket (audio PCM dua arah + kamera otomatis)."
+                                    } else {
+                                        "Mode A.S.U Live: Voice HTTP otomatis (atau gunakan wss://.../realtime untuk WebSocket penuh)."
+                                    }
+                                )
                             },
                             singleLine = true,
                             modifier = Modifier

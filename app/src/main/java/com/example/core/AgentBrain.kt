@@ -773,6 +773,7 @@ class AgentBrain {
             val modelsUrl = SettingsRepository.deriveModelsUrl(url)
             val parsedUrl = modelsUrl.toHttpUrlOrNull()
                 ?: throw IllegalArgumentException("URL endpoint tidak valid untuk deteksi model.")
+            val allowRealtime = SettingsRepository.isWebSocketLiveEndpoint(url)
 
             val collected = linkedSetOf<String>()
 
@@ -815,9 +816,23 @@ class AgentBrain {
                 throw IllegalStateException("Server tidak mengembalikan daftar /models. Menampilkan rekomendasi dari URL.")
             }
 
-            val chatModels = collected.filter { SettingsRepository.isLikelyChatModel(it) }
+            val chatModels = collected.filter { modelId ->
+                if (allowRealtime) {
+                    SettingsRepository.isLikelyChatModel(modelId) ||
+                        modelId.contains("realtime", ignoreCase = true)
+                } else {
+                    SettingsRepository.isLikelyChatModel(modelId)
+                }
+            }
             val resultList = if (chatModels.isNotEmpty()) chatModels else collected.toList()
-            resultList.sorted()
+            if (allowRealtime) {
+                resultList.sortedWith(
+                    compareByDescending<String> { it.contains("realtime", ignoreCase = true) }
+                        .thenBy { it }
+                )
+            } else {
+                resultList.sorted()
+            }
         }
     }
 
@@ -877,6 +892,31 @@ class AgentBrain {
         }
     }
 
+    data class LiveHistoryMessage(
+        val role: String,
+        val text: String
+    )
+
+    suspend fun executeCustomLiveChatTurn(
+        settings: AndeeSettings,
+        systemPrompt: String?,
+        history: List<LiveHistoryMessage>,
+        userPrompt: String,
+        base64Jpeg: String? = null,
+        temperature: Double = 0.7,
+        timeoutMs: Long = 45_000L
+    ): String = executeOpenAiChatHttp(
+        rawUrl = settings.customEndpointUrl,
+        model = settings.customModelName,
+        apiKey = settings.customApiKey,
+        systemPrompt = systemPrompt,
+        userPrompt = userPrompt,
+        history = history,
+        base64Jpeg = base64Jpeg,
+        temperature = temperature,
+        timeoutMs = timeoutMs
+    )
+
     private suspend fun executeOpenAiChatHttp(
         rawUrl: String,
         model: String,
@@ -885,9 +925,10 @@ class AgentBrain {
         userPrompt: String,
         base64Jpeg: String? = null,
         temperature: Double? = 0.7,
-        timeoutMs: Long = 60_000L
+        timeoutMs: Long = 60_000L,
+        history: List<LiveHistoryMessage> = emptyList()
     ): String = withContext(Dispatchers.IO) {
-        val normalizedUrl = SettingsRepository.normalizeEndpointUrl(rawUrl)
+        val normalizedUrl = SettingsRepository.toHttpEquivUrl(rawUrl)
         if (normalizedUrl.isBlank()) {
             throw IllegalStateException("URL endpoint kustom belum diisi.")
         }
@@ -903,10 +944,20 @@ class AgentBrain {
             includeStreamFalse: Boolean,
             attachImage: Boolean
         ): JSONObject {
-            val effectiveUserPrompt = if (!useSystemRole && !systemPrompt.isNullOrBlank()) {
-                "$systemPrompt\n\n$userPrompt"
+            val historyTranscript = if (isResponsesApi && history.isNotEmpty()) {
+                buildString {
+                    history.takeLast(8).forEach { msg ->
+                        appendLine("${msg.role}: ${msg.text}")
+                    }
+                    append("user: $userPrompt")
+                }
             } else {
                 userPrompt
+            }
+            val effectiveUserPrompt = if (!useSystemRole && !systemPrompt.isNullOrBlank()) {
+                "$systemPrompt\n\n$historyTranscript"
+            } else {
+                historyTranscript
             }
 
             if (isResponsesApi) {
@@ -957,6 +1008,15 @@ class AgentBrain {
                 put("messages", JSONArray().apply {
                     if (useSystemRole && !systemPrompt.isNullOrBlank()) {
                         put(JSONObject().put("role", "system").put("content", systemPrompt))
+                    }
+                    history.takeLast(10).forEach { msg ->
+                        if (msg.text.isNotBlank()) {
+                            put(
+                                JSONObject()
+                                    .put("role", if (msg.role == "assistant") "assistant" else "user")
+                                    .put("content", msg.text)
+                            )
+                        }
                     }
                     put(JSONObject().put("role", "user").put("content", userContent))
                 })
@@ -1045,6 +1105,14 @@ class AgentBrain {
         apiKey: String
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            if (SettingsRepository.isWebSocketLiveEndpoint(url)) {
+                return@runCatching testRealtimeWebSocketHandshake(
+                    rawUrl = url,
+                    model = model,
+                    apiKey = apiKey,
+                    httpClient = httpClient
+                ).getOrThrow()
+            }
             val normalizedUrl = SettingsRepository.normalizeEndpointUrl(url)
             val parsedHttpUrl = normalizedUrl.toHttpUrlOrNull()
                 ?: throw IllegalArgumentException("Format URL endpoint tidak valid: $url")

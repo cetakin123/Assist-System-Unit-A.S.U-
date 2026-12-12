@@ -1621,6 +1621,64 @@ class ExampleUnitTest {
         assertTrue(decoded.settings.gpsAutoLocationEnabled)
         assertEquals("com.custom.bank,id.finance.app", decoded.settings.customSensitivePackages)
     }
+
+    @Test
+    fun customLiveEndpoint_normalizesWebSocketUrlsAndRoutesTransportAutomatically() {
+        assertEquals(
+            "wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview",
+            SettingsRepository.normalizeEndpointUrl("wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview")
+        )
+        assertEquals(
+            "ws://192.168.1.25:8080/ws",
+            SettingsRepository.normalizeEndpointUrl("ws://192.168.1.25:8080/ws")
+        )
+        assertEquals(
+            "https://myproxy.example.com/v1/realtime",
+            SettingsRepository.normalizeEndpointUrl("https://myproxy.example.com/v1/realtime")
+        )
+
+        assertTrue(SettingsRepository.isWebSocketLiveEndpoint("wss://api.openai.com/v1/realtime"))
+        assertTrue(SettingsRepository.isWebSocketLiveEndpoint("https://myproxy.example.com/v1/realtime"))
+        assertTrue(SettingsRepository.isWebSocketLiveEndpoint("http://localhost:8765/live"))
+        assertFalse(SettingsRepository.isWebSocketLiveEndpoint("https://api.openai.com/v1/chat/completions"))
+
+        assertEquals(
+            "wss://myproxy.example.com/v1/realtime",
+            SettingsRepository.toWebSocketUrl("https://myproxy.example.com/v1/realtime")
+        )
+        assertEquals(
+            "https://api.openai.com/v1/models",
+            SettingsRepository.deriveModelsUrl("wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview")
+        )
+
+        assertEquals(
+            com.example.core.LiveTransportMode.GEMINI_CLOUD,
+            com.example.core.resolveLiveTransportMode(
+                AndeeSettings(
+                    brainMode = com.example.core.BrainMode.GEMINI_CLOUD,
+                    customEndpointUrl = "wss://api.openai.com/v1/realtime"
+                )
+            )
+        )
+        assertEquals(
+            com.example.core.LiveTransportMode.CUSTOM_HTTP_VOICE,
+            com.example.core.resolveLiveTransportMode(
+                AndeeSettings(
+                    brainMode = com.example.core.BrainMode.CUSTOM_OPENAI,
+                    customEndpointUrl = "https://openrouter.ai/api/v1/chat/completions"
+                )
+            )
+        )
+        assertEquals(
+            com.example.core.LiveTransportMode.CUSTOM_WEBSOCKET,
+            com.example.core.resolveLiveTransportMode(
+                AndeeSettings(
+                    brainMode = com.example.core.BrainMode.CUSTOM_OPENAI,
+                    customEndpointUrl = "wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview"
+                )
+            )
+        )
+    }
 }
 
 

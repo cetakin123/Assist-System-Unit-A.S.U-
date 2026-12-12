@@ -22,8 +22,15 @@
     <string name="live_face_primary_action_desc">Mulai atau hentikan percakapan Gemini Live</string>
     <string name="live_face_mute_desc">Bisukan mikrofon sementara</string>
     <string name="live_face_unmute_desc">Aktifkan kembali mikrofon</string>
-    <string name="live_face_hint_active">Gemini Live aktif • Bicara langsung atau ketuk layar untuk arahkan mata</string>
-    <string name="live_face_hint_idle">Ketuk Mulai Live untuk ngobrol langsung dengan mesin Gemini di balik wajah A.S.U</string>
+    <string name="live_face_hint_active">Live aktif • Bicara, nyalakan kamera, atau ketuk layar untuk arahkan mata</string>
+    <string name="live_face_hint_idle">Ketuk Mulai Live untuk ngobrol suara &amp; analisa kamera bersama A.S.U</string>
+    <string name="live_face_camera_on_desc">Matikan kamera live</string>
+    <string name="live_face_camera_off_desc">Nyalakan kamera live</string>
+    <string name="live_face_camera_flip_desc">Tukar kamera depan atau belakang</string>
+    <string name="live_face_camera_analyze_desc">Analisa tampilan kamera sekarang</string>
+    <string name="live_face_camera_swap_desc">Tukar jendela mini dan tampilan penuh</string>
+    <string name="live_face_send_text_desc">Kirim pesan ke sesi Live</string>
+    <string name="live_face_close_text_desc">Tutup kolom ketik</string>
     <string name="setup_title">Selamat Datang di A.S.U</string>
     <string name="setup_subtitle">Satu asisten di semua perangkat Anda — ingatan, kebiasaan, skill, dan mode suara tersinkron otomatis lewat akun Google.</string>
     <string name="setup_sign_in_google">Masuk dengan Google</string>

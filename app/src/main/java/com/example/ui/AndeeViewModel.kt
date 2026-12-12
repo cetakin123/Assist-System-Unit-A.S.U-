@@ -256,6 +256,22 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setLiveCameraEnabled(enabled: Boolean) {
+        AndeeRuntime.geminiLiveEngine.setCameraEnabled(enabled)
+    }
+
+    fun toggleLiveCameraFacing() {
+        AndeeRuntime.geminiLiveEngine.toggleCameraFacing()
+    }
+
+    fun updateLiveCameraFrame(jpegBytes: ByteArray) {
+        AndeeRuntime.geminiLiveEngine.updateCameraFrame(jpegBytes)
+    }
+
+    fun analyzeLiveCameraNow() {
+        AndeeRuntime.geminiLiveEngine.analyzeCurrentCameraFrame()
+    }
+
     fun previewMood(mood: OrbMood) {
         orchestrator.setMood(mood)
     }
@@ -965,12 +981,13 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
     fun saveCustomEndpoint(url: String, model: String, apiKey: String) {
         viewModelScope.launch {
             val normalized = SettingsRepository.normalizeEndpointUrl(url)
+            val httpEquiv = SettingsRepository.toHttpEquivUrl(normalized)
             if (normalized.isBlank() || okhttp3.HttpUrl.Companion.run {
-                    normalized.toHttpUrlOrNull()
+                    httpEquiv.toHttpUrlOrNull()
                 } == null
             ) {
                 _customEndpointStatus.value = CustomEndpointUiStatus.Error(
-                    "URL endpoint tidak valid. Contoh: https://api.openai.com/v1/chat/completions"
+                    "URL endpoint tidak valid. Contoh: https://api.openai.com/v1/chat/completions atau wss://api.openai.com/v1/realtime"
                 )
                 return@launch
             }
@@ -980,8 +997,9 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
                 apiKey = apiKey,
                 activateCustomMode = true
             )
+            val modeTag = if (SettingsRepository.isWebSocketLiveEndpoint(savedUrl)) " (Live WS)" else " (Live Voice HTTP)"
             _customEndpointStatus.value = CustomEndpointUiStatus.Saved(
-                "Tersimpan & aktif: $savedUrl"
+                "Tersimpan & aktif$modeTag: $savedUrl"
             )
         }
     }

@@ -17,6 +17,7 @@ data class PermissionStatusSnapshot(
     val accessibilityEnabled: Boolean = false,
     val overlayEnabled: Boolean = false,
     val microphoneGranted: Boolean = false,
+    val cameraGranted: Boolean = false,
     val notificationsGranted: Boolean = false,
     val notificationListenerEnabled: Boolean = false,
     val bluetoothGranted: Boolean = true,
@@ -62,6 +63,12 @@ class PermissionsController(private val context: Context) {
                 ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false),
+            cameraGranted = runCatching {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
                 ) == PackageManager.PERMISSION_GRANTED
             }.getOrDefault(false),
             notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

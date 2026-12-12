@@ -167,6 +167,7 @@ object AndeeRuntime {
                 repository = repository,
                 voiceEngine = voiceEngine,
                 settingsProvider = { settingsState.value },
+                agentBrain = sharedBrain,
                 delegateToOrbTask = { taskPrompt ->
                     orchestrator.submitTurnAndAwait(
                         userPrompt = taskPrompt,
