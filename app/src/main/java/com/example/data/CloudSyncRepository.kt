@@ -59,8 +59,12 @@ class CloudSyncRepository(
         }
     )
 
-    private val db: FirebaseFirestore by lazy {
-        FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+    private fun getFirestoreOrNull(): FirebaseFirestore? {
+        if (!com.example.core.ensureFirebaseAppInitialized(context)) return null
+        return runCatching {
+            val dbId = context.getString(R.string.firestore_database_id)
+            FirebaseFirestore.getInstance(dbId)
+        }.getOrNull()
     }
 
     private val syncMutex = Mutex()
@@ -91,6 +95,11 @@ class CloudSyncRepository(
         if (currentUser == null || currentUser.uid != uid) {
             return
         }
+        val firestore = getFirestoreOrNull()
+        if (firestore == null) {
+            _status.value = CloudSyncStatus.Error("Firestore belum aktif di build ini.")
+            return
+        }
         if (activeUid == uid && prefsListener != null) {
             return
         }
@@ -98,8 +107,14 @@ class CloudSyncRepository(
         activeUid = uid
         _status.value = CloudSyncStatus.Syncing
 
-        attachListeners(uid)
-        startLocalObservers(uid)
+        runCatching {
+            attachListeners(uid, firestore)
+            startLocalObservers(uid)
+        }.onFailure { err ->
+            Log.e(TAG, "Failed starting cloud sync listeners", err)
+            _status.value = CloudSyncStatus.Error("Gagal memulai sinkronisasi cloud: ${err.localizedMessage ?: "error"}")
+            return
+        }
 
         scope.launch {
             delay(500L)
@@ -152,11 +167,12 @@ class CloudSyncRepository(
         val uid = activeUid ?: return
         val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return
         if (currentUser.uid != uid) return
+        val firestore = getFirestoreOrNull() ?: return
         val docId = makeDeterministicDocId("mem", title)
         val path = "users/$uid/memories/$docId"
         knownMemoryFingerprints.remove(docId)
         try {
-            db.document(path).delete().awaitTask()
+            firestore.document(path).delete().awaitTask()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -168,11 +184,12 @@ class CloudSyncRepository(
         val uid = activeUid ?: return
         val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return
         if (currentUser.uid != uid) return
+        val firestore = getFirestoreOrNull() ?: return
         val docId = makeDeterministicDocId("skl", name)
         val path = "users/$uid/skills/$docId"
         knownSkillFingerprints.remove(docId)
         try {
-            db.document(path).delete().awaitTask()
+            firestore.document(path).delete().awaitTask()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -184,11 +201,12 @@ class CloudSyncRepository(
         val uid = activeUid ?: return
         val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return
         if (currentUser.uid != uid) return
+        val firestore = getFirestoreOrNull() ?: return
         val docId = makeDeterministicDocId("tsk", title)
         val path = "users/$uid/scheduled_tasks/$docId"
         knownTaskFingerprints.remove(docId)
         try {
-            db.document(path).delete().awaitTask()
+            firestore.document(path).delete().awaitTask()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -196,9 +214,9 @@ class CloudSyncRepository(
         }
     }
 
-    private fun attachListeners(uid: String) {
+    private fun attachListeners(uid: String, firestore: FirebaseFirestore) {
         val prefsPath = "users/$uid/profile/preferences"
-        prefsListener = db.document(prefsPath).addSnapshotListener { snapshot, error ->
+        prefsListener = firestore.document(prefsPath).addSnapshotListener { snapshot, error ->
             if (error != null) {
                 handleFirestoreError(error, OperationType.GET, prefsPath)
                 _status.value = CloudSyncStatus.Error("Sinkronisasi preferensi gagal: ${error.localizedMessage ?: "cek koneksi"}")
@@ -212,7 +230,7 @@ class CloudSyncRepository(
         }
 
         val memoriesPath = "users/$uid/memories"
-        memoriesListener = db.collection(memoriesPath).addSnapshotListener { snapshot, error ->
+        memoriesListener = firestore.collection(memoriesPath).addSnapshotListener { snapshot, error ->
             if (error != null) {
                 handleFirestoreError(error, OperationType.LIST, memoriesPath)
                 _status.value = CloudSyncStatus.Error("Sinkronisasi memori gagal: ${error.localizedMessage ?: "izin ditolak"}")
@@ -226,7 +244,7 @@ class CloudSyncRepository(
         }
 
         val skillsPath = "users/$uid/skills"
-        skillsListener = db.collection(skillsPath).addSnapshotListener { snapshot, error ->
+        skillsListener = firestore.collection(skillsPath).addSnapshotListener { snapshot, error ->
             if (error != null) {
                 handleFirestoreError(error, OperationType.LIST, skillsPath)
                 _status.value = CloudSyncStatus.Error("Sinkronisasi skill gagal: ${error.localizedMessage ?: "izin ditolak"}")
@@ -240,7 +258,7 @@ class CloudSyncRepository(
         }
 
         val tasksPath = "users/$uid/scheduled_tasks"
-        tasksListener = db.collection(tasksPath).addSnapshotListener { snapshot, error ->
+        tasksListener = firestore.collection(tasksPath).addSnapshotListener { snapshot, error ->
             if (error != null) {
                 handleFirestoreError(error, OperationType.LIST, tasksPath)
                 _status.value = CloudSyncStatus.Error("Sinkronisasi rutinitas gagal: ${error.localizedMessage ?: "izin ditolak"}")
@@ -606,8 +624,9 @@ class CloudSyncRepository(
             "updatedAt" to FieldValue.serverTimestamp()
         ).filterValues { it != null }.toMutableMap()
 
+        val firestore = getFirestoreOrNull() ?: return
         try {
-            val docRef = db.document(path)
+            val docRef = firestore.document(path)
             val snap = docRef.get().awaitTask()
             if (snap.exists()) {
                 docRef.update(basePayload).awaitTask()
@@ -648,8 +667,9 @@ class CloudSyncRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }.toMutableMap()
 
+            val firestore = getFirestoreOrNull() ?: return
             try {
-                val docRef = db.document(path)
+                val docRef = firestore.document(path)
                 val snap = docRef.get().awaitTask()
                 if (snap.exists()) {
                     docRef.update(payload).awaitTask()
@@ -696,8 +716,9 @@ class CloudSyncRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }.toMutableMap()
 
+            val firestore = getFirestoreOrNull() ?: return
             try {
-                val docRef = db.document(path)
+                val docRef = firestore.document(path)
                 val snap = docRef.get().awaitTask()
                 if (snap.exists()) {
                     docRef.update(payload).awaitTask()
@@ -737,8 +758,9 @@ class CloudSyncRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }.toMutableMap()
 
+            val firestore = getFirestoreOrNull() ?: return
             try {
-                val docRef = db.document(path)
+                val docRef = firestore.document(path)
                 val snap = docRef.get().awaitTask()
                 if (snap.exists()) {
                     docRef.update(payload).awaitTask()

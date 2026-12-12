@@ -98,3 +98,64 @@ class FirstSetupAndAuthUiTest {
     }
 }
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ColdLaunchWithoutFirebaseTest {
+
+    @Test
+    fun `google auth manager and cloud sync do not crash when firebase resources are missing`() {
+        val realCtx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val existingApps = com.google.firebase.FirebaseApp.getApps(realCtx).toList()
+        existingApps.forEach { runCatching { it.delete() } }
+        try {
+            val emptyRes = object : android.content.res.Resources(
+                realCtx.resources.assets,
+                realCtx.resources.displayMetrics,
+                realCtx.resources.configuration
+            ) {
+                @Deprecated("Deprecated in Java")
+                override fun getIdentifier(name: String?, defType: String?, defPackage: String?): Int {
+                    if (defType == "string" && name in setOf(
+                            "google_app_id",
+                            "google_api_key",
+                            "project_id",
+                            "gcm_defaultSenderId",
+                            "google_storage_bucket",
+                            "default_web_client_id",
+                            "firestore_database_id"
+                        )
+                    ) {
+                        return 0
+                    }
+                    return super.getIdentifier(name, defType, defPackage)
+                }
+            }
+            val fakeCtx = object : android.content.ContextWrapper(realCtx) {
+                override fun getApplicationContext(): android.content.Context = this
+                override fun getPackageName(): String = "com.test.no_firebase"
+                override fun getResources(): android.content.res.Resources = emptyRes
+            }
+
+            val authManager = com.example.data.GoogleAuthManager(fakeCtx)
+            assertEquals(AuthUiState.Idle, authManager.authState.value)
+            assertEquals(null, authManager.refreshCurrentUser())
+
+            val db = com.example.data.AndeeDatabase.getInstance(realCtx)
+            val repo = com.example.data.AndeeRepository(db)
+            val settingsRepo = com.example.data.SettingsRepository(realCtx)
+            val settingsState = kotlinx.coroutines.flow.MutableStateFlow(AndeeSettings())
+            val cloudSync = com.example.data.CloudSyncRepository(
+                context = fakeCtx,
+                repository = repo,
+                settingsRepository = settingsRepo,
+                settingsState = settingsState
+            )
+            cloudSync.startSyncForUser("test-uid")
+            assertEquals(com.example.data.CloudSyncStatus.Disconnected, cloudSync.status.value)
+        } finally {
+            com.example.core.ensureFirebaseAppInitialized(realCtx)
+        }
+    }
+}
+
+

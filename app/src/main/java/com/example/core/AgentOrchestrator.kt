@@ -2440,21 +2440,27 @@ class AgentOrchestrator(
         heartbeatJob = scope.launch {
             while (true) {
                 delay(60_000L)
-                val settings = settingsFlow.value
-                if (!settings.heartbeatEnabled || settings.sleepModeEnabled || _isRunning.value) continue
+                try {
+                    val settings = settingsFlow.value
+                    if (!settings.heartbeatEnabled || settings.sleepModeEnabled || _isRunning.value) continue
 
-                val tasks = repository.getEnabledScheduledTasks()
-                val now = System.currentTimeMillis()
-                val dueTask = tasks.firstOrNull { task ->
-                    val last = task.lastRunAt ?: 0L
-                    now - last >= task.intervalMinutes * 60_000L
-                }
-                if (dueTask != null) {
-                    repository.markTaskExecuted(dueTask.id)
-                    submitTurn(
-                        userPrompt = "[HEARTBEAT PROAKTIF] ${dueTask.title}: ${dueTask.instruction}",
-                        trigger = TurnTrigger.HEARTBEAT_TASK
-                    )
+                    val tasks = repository.getEnabledScheduledTasks()
+                    val now = System.currentTimeMillis()
+                    val dueTask = tasks.firstOrNull { task ->
+                        val last = task.lastRunAt ?: 0L
+                        now - last >= task.intervalMinutes * 60_000L
+                    }
+                    if (dueTask != null) {
+                        repository.markTaskExecuted(dueTask.id)
+                        submitTurn(
+                            userPrompt = "[HEARTBEAT PROAKTIF] ${dueTask.title}: ${dueTask.instruction}",
+                            trigger = TurnTrigger.HEARTBEAT_TASK
+                        )
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    android.util.Log.w("AgentOrchestrator", "Heartbeat check skipped due to error", t)
                 }
             }
         }

@@ -195,14 +195,18 @@ fun FirstSetupAndAuthScreen(
                     }
                 }
 
-                if (!errorMsg.isNullOrBlank()) {
+                val firebaseDiag = com.example.core.lastFirebaseInitDiagnostic
+                val bannerError = errorMsg ?: firebaseDiag?.let {
+                    "Konfigurasi Firebase belum aktif di APK ini ($it). Pastikan app/google-services.json atau GitHub Secret GOOGLE_SERVICES_JSON sudah terpasang lalu build ulang APK."
+                }
+                if (!bannerError.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = errorMsg,
+                            text = bannerError,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.padding(12.dp)

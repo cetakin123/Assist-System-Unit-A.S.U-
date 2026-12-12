@@ -17,6 +17,8 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import com.example.core.ensureFirebaseAppInitialized
+import com.example.core.lastFirebaseInitDiagnostic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,17 +44,26 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 }
 
 class GoogleAuthManager(private val appContext: Context) {
-    private val credentialManager = CredentialManager.create(appContext)
+    private val credentialManager: CredentialManager? by lazy {
+        runCatching { CredentialManager.create(appContext) }.getOrNull()
+    }
 
-    private val _authState = MutableStateFlow<AuthUiState>(
-        Firebase.auth.currentUser?.let {
-            AuthUiState.SignedIn(it.uid, it.email, it.displayName)
-        } ?: AuthUiState.Idle
-    )
+    private val _authState = MutableStateFlow<AuthUiState>(readInitialAuthState())
     val authState: StateFlow<AuthUiState> = _authState.asStateFlow()
 
+    private fun readInitialAuthState(): AuthUiState {
+        return runCatching {
+            if (!ensureFirebaseAppInitialized(appContext)) return AuthUiState.Idle
+            Firebase.auth.currentUser?.let {
+                AuthUiState.SignedIn(it.uid, it.email, it.displayName)
+            } ?: AuthUiState.Idle
+        }.getOrDefault(AuthUiState.Idle)
+    }
+
     fun refreshCurrentUser(): FirebaseUser? {
-        val user = runCatching { Firebase.auth.currentUser }.getOrNull()
+        val user = runCatching {
+            if (!ensureFirebaseAppInitialized(appContext)) null else Firebase.auth.currentUser
+        }.getOrNull()
         _authState.value = if (user != null) {
             AuthUiState.SignedIn(user.uid, user.email, user.displayName)
         } else if (_authState.value is AuthUiState.SignedIn) {
@@ -65,7 +76,9 @@ class GoogleAuthManager(private val appContext: Context) {
 
     fun clearError() {
         if (_authState.value is AuthUiState.Error) {
-            val user = runCatching { Firebase.auth.currentUser }.getOrNull()
+            val user = runCatching {
+                if (!ensureFirebaseAppInitialized(appContext)) null else Firebase.auth.currentUser
+            }.getOrNull()
             _authState.value = if (user != null) {
                 AuthUiState.SignedIn(user.uid, user.email, user.displayName)
             } else {
@@ -75,6 +88,9 @@ class GoogleAuthManager(private val appContext: Context) {
     }
 
     suspend fun attemptAutoSignIn(activityContext: Context): Result<FirebaseUser?> {
+        if (!ensureFirebaseAppInitialized(appContext)) {
+            return Result.success(null)
+        }
         val existing = runCatching { Firebase.auth.currentUser }.getOrNull()
         if (existing != null) {
             _authState.value = AuthUiState.SignedIn(existing.uid, existing.email, existing.displayName)
@@ -82,6 +98,7 @@ class GoogleAuthManager(private val appContext: Context) {
         }
 
         val activity = activityContext.findActivity() ?: return Result.success(null)
+        val cm = credentialManager ?: return Result.success(null)
         val serverClientId = resolveDefaultWebClientId(activity)
         if (serverClientId.isBlank()) {
             return Result.success(null)
@@ -98,7 +115,7 @@ class GoogleAuthManager(private val appContext: Context) {
                 .addCredentialOption(googleIdOption)
                 .build()
 
-            val result = credentialManager.getCredential(
+            val result = cm.getCredential(
                 request = request,
                 context = activity
             )
@@ -132,9 +149,23 @@ class GoogleAuthManager(private val appContext: Context) {
     }
 
     suspend fun signInWithGoogle(activityContext: Context): Result<FirebaseUser> {
+        if (!ensureFirebaseAppInitialized(appContext)) {
+            val diag = lastFirebaseInitDiagnostic?.let { " ($it)" }.orEmpty()
+            val msg = "Firebase belum terkonfigurasi di APK ini$diag. Pastikan app/google-services.json (atau GitHub Secret GOOGLE_SERVICES_JSON) aktif saat build."
+            _authState.value = AuthUiState.Error(msg)
+            return Result.failure(IllegalStateException(msg))
+        }
+
         val activity = activityContext.findActivity()
         if (activity == null) {
             val msg = "Gagal membuka halaman login Google dari konteks ini."
+            _authState.value = AuthUiState.Error(msg)
+            return Result.failure(IllegalStateException(msg))
+        }
+
+        val cm = credentialManager
+        if (cm == null) {
+            val msg = "Layanan Credential Manager Google tidak tersedia di perangkat ini."
             _authState.value = AuthUiState.Error(msg)
             return Result.failure(IllegalStateException(msg))
         }
@@ -155,7 +186,7 @@ class GoogleAuthManager(private val appContext: Context) {
                 .addCredentialOption(signInWithGoogleOption)
                 .build()
 
-            val result = credentialManager.getCredential(
+            val result = cm.getCredential(
                 request = request,
                 context = activity
             )
@@ -200,7 +231,7 @@ class GoogleAuthManager(private val appContext: Context) {
         withContext(NonCancellable) {
             runCatching { onBeforeFirebaseSignOut() }
             runCatching {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
             }
             runCatching { Firebase.auth.signOut() }
             _authState.value = AuthUiState.Idle

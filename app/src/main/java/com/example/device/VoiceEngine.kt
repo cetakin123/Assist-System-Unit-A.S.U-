@@ -231,10 +231,12 @@ class VoiceEngine(private val context: Context) {
             mainHandler.post {
                 if (status == TextToSpeech.SUCCESS && tts != null) {
                     ttsInitializing = false
-                    runCatching { tts?.setAudioAttributes(ttsAudioAttributes) }
-                    configureUtteranceListener(tts)
-                    applyTtsLocale(currentLocaleTag)
-                    refreshAvailableVoices(currentLocaleTag)
+                    runCatching {
+                        tts?.setAudioAttributes(ttsAudioAttributes)
+                        configureUtteranceListener(tts)
+                        applyTtsLocale(currentLocaleTag)
+                        refreshAvailableVoices(currentLocaleTag)
+                    }
                     _ttsReady.value = true
                     _voiceError.value = null
 

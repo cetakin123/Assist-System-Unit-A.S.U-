@@ -86,12 +86,12 @@ object AndeeRuntime {
 
     fun startCloudSyncForUser(uid: String) {
         if (!initialized) return
-        cloudSyncRepository.startSyncForUser(uid)
+        runCatching { cloudSyncRepository.startSyncForUser(uid) }
     }
 
     suspend fun stopCloudSync() {
         if (!initialized) return
-        cloudSyncRepository.stopSync()
+        runCatching { cloudSyncRepository.stopSync() }
     }
 
     fun ensureInitialized(context: Context) {
@@ -207,23 +207,27 @@ object AndeeRuntime {
                     }
                 }
             )
-            headsetAndButtonManager.bindBusyStateProvider {
-                orchestrator.isRunning.value ||
-                    voiceEngine.isListening.value ||
-                    voiceEngine.isSpeaking.value ||
-                    geminiLiveEngine.uiState.value.connectionState == GeminiLiveConnectionState.CONNECTING ||
-                    geminiLiveEngine.uiState.value.connectionState == GeminiLiveConnectionState.LIVE_LISTENING ||
-                    geminiLiveEngine.uiState.value.connectionState == GeminiLiveConnectionState.LIVE_SPEAKING ||
-                    geminiLiveEngine.uiState.value.connectionState == GeminiLiveConnectionState.THINKING_TOOL ||
-                    orchestrator.screenOverlayState.value !is ScreenControlOverlayState.Hidden
+            runCatching {
+                headsetAndButtonManager.bindBusyStateProvider {
+                    orchestrator.isRunning.value ||
+                        voiceEngine.isListening.value ||
+                        voiceEngine.isSpeaking.value ||
+                        geminiLiveEngine.uiState.value.connectionState == GeminiLiveConnectionState.CONNECTING ||
+                        geminiLiveEngine.uiState.value.connectionState == GeminiLiveConnectionState.LIVE_LISTENING ||
+                        geminiLiveEngine.uiState.value.connectionState == GeminiLiveConnectionState.LIVE_SPEAKING ||
+                        geminiLiveEngine.uiState.value.connectionState == GeminiLiveConnectionState.THINKING_TOOL ||
+                        orchestrator.screenOverlayState.value !is ScreenControlOverlayState.Hidden
+                }
             }
-            DeviceLocationSyncHelper.registerGpsProviderWatcher(appCtx) {
-                permissionsController.refresh()
-                if (settingsState.value.gpsAutoLocationEnabled &&
-                    DeviceLocationSyncHelper.hasLocationPermission(appCtx)
-                ) {
-                    appScope.launch(Dispatchers.IO) {
-                        syncGpsLocationIfAvailable()
+            runCatching {
+                DeviceLocationSyncHelper.registerGpsProviderWatcher(appCtx) {
+                    permissionsController.refresh()
+                    if (settingsState.value.gpsAutoLocationEnabled &&
+                        DeviceLocationSyncHelper.hasLocationPermission(appCtx)
+                    ) {
+                        appScope.launch(Dispatchers.IO) {
+                            syncGpsLocationIfAvailable()
+                        }
                     }
                 }
             }
