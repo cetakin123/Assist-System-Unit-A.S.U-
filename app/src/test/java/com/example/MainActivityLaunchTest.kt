@@ -291,6 +291,46 @@ class ColdLaunchWithoutFirebaseTest {
             com.example.core.ensureFirebaseAppInitialized(realCtx)
         }
     }
+
+    @Test
+    fun `app check uses recaptcha on real debug devices without intent debug token`() {
+        org.junit.Assert.assertFalse(
+            com.example.core.shouldUseDebugAppCheckProvider(
+                isDebugBuild = true,
+                hasIntentDebugToken = false,
+                hasPersistedExplicitDebugToken = false,
+                hasRecaptchaSiteKey = true,
+                isRobolectric = false
+            )
+        )
+        assertTrue(
+            com.example.core.shouldUseDebugAppCheckProvider(
+                isDebugBuild = true,
+                hasIntentDebugToken = true,
+                hasPersistedExplicitDebugToken = false,
+                hasRecaptchaSiteKey = true,
+                isRobolectric = false
+            )
+        )
+        assertTrue(
+            com.example.core.shouldUseDebugAppCheckProvider(
+                isDebugBuild = true,
+                hasIntentDebugToken = false,
+                hasPersistedExplicitDebugToken = true,
+                hasRecaptchaSiteKey = true,
+                isRobolectric = false
+            )
+        )
+        org.junit.Assert.assertFalse(
+            com.example.core.shouldUseDebugAppCheckProvider(
+                isDebugBuild = false,
+                hasIntentDebugToken = true,
+                hasPersistedExplicitDebugToken = true,
+                hasRecaptchaSiteKey = true,
+                isRobolectric = false
+            )
+        )
+    }
 }
 
 
