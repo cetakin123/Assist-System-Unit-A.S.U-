@@ -1679,6 +1679,33 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun upgradeFromV1610_allowsV1611AndMapsRealtimeHelpers() {
+        assertTrue(
+            GitHubAppUpdater.isRemoteVersionNewer(
+                remoteTag = "v1.6.11",
+                localVersionName = "1.6.10",
+                remoteVersionCode = 1006110L,
+                localVersionCode = 1006028L
+            )
+        )
+        assertFalse(
+            GitHubAppUpdater.isVersionDowngrade(
+                installedVersionCode = 1006028L,
+                archiveVersionCode = 1006110L
+            )
+        )
+        assertEquals(
+            "wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview",
+            com.example.core.buildRealtimeWebSocketUrl(
+                rawUrl = "https://api.openai.com/v1/realtime",
+                model = "gpt-4o-realtime-preview"
+            )
+        )
+        assertEquals("shimmer", com.example.core.mapGeminiVoiceToOpenAiVoice("Aoede"))
+        assertEquals("echo", com.example.core.mapGeminiVoiceToOpenAiVoice("Puck"))
+    }
 }
 
 

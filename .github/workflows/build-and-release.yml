@@ -266,8 +266,8 @@ jobs:
           ver_match = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
           code_match = re.search(r'versionCode\s*=\s*(\d+)', gradle_text)
           app_id_match = re.search(r'applicationId\s*=\s*"([^"]+)"', gradle_text)
-          base_ver_str = ver_match.group(1) if ver_match else "1.6.2"
-          base_code = int(code_match.group(1)) if code_match else 1006020
+          base_ver_str = ver_match.group(1) if ver_match else "1.6.11"
+          base_code = int(code_match.group(1)) if code_match else 1006110
           app_id = app_id_match.group(1) if app_id_match else "com.andee.uslkje"
 
           def parse_semver(raw: str):
@@ -337,12 +337,12 @@ jobs:
 
           if event_name == "push" and ref_type == "tag" and ref_name:
               target_tag = ref_name if ref_name.lower().startswith("v") else f"v{ref_name}"
-              parsed = parse_semver(target_tag) or (1, 6, 3)
+              parsed = parse_semver(target_tag) or (1, 6, 11)
           elif event_name == "workflow_dispatch" and input_tag and input_tag.lower() != "auto":
               target_tag = input_tag if input_tag.lower().startswith("v") else f"v{input_tag}"
-              parsed = parse_semver(target_tag) or (1, 6, 3)
+              parsed = parse_semver(target_tag) or (1, 6, 11)
           else:
-              highest = max(candidates) if candidates else (1, 6, 2)
+              highest = max(candidates) if candidates else (1, 6, 11)
               base_tag = f"{base_tuple[0]}.{base_tuple[1]}.{base_tuple[2]}" if base_tuple else ""
               if base_tuple and base_tuple >= highest and base_tag not in known_tags:
                   parsed = base_tuple
@@ -353,7 +353,7 @@ jobs:
               target_tag = f"v{parsed[0]}.{parsed[1]}.{parsed[2]}"
 
           clean_ver = target_tag.lstrip("vV")
-          computed_code = parsed[0] * 1_000_000 + parsed[1] * 1_000 + parsed[2]
+          computed_code = parsed[0] * 1_000_000 + parsed[1] * 1_000 + parsed[2] * 10
           vcode = max(base_code, computed_code) if parsed == base_tuple else max(base_code + 1, computed_code)
 
           new_gradle = re.sub(

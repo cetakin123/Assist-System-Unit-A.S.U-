@@ -16,8 +16,8 @@ android {
     applicationId = "com.andee.uslkje"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1006020
-    versionName = "1.6.2"
+    versionCode = 1006110
+    versionName = "1.6.11"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

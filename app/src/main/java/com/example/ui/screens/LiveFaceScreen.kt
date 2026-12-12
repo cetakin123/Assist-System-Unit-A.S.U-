@@ -134,6 +134,7 @@ fun LiveFaceScreen(
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val liveState by viewModel.geminiLiveState.collectAsStateWithLifecycle()
+    val permissionStatus by viewModel.permissionStatus.collectAsStateWithLifecycle()
 
     var showHud by rememberSaveable { mutableStateOf(true) }
     var showVoiceMenu by remember { mutableStateOf(false) }
@@ -240,13 +241,13 @@ fun LiveFaceScreen(
         }
     }
 
-    // Auto-start real Gemini Live stream when entering Live mode with mic permission already granted
-    LaunchedEffect(Unit) {
-        val hasMic = ContextCompat.checkSelfPermission(
+    // Auto-start real Gemini Live stream when entering Live mode or right after mic permission is granted
+    LaunchedEffect(permissionStatus.microphoneGranted, settings.sleepModeEnabled) {
+        val hasMic = permissionStatus.microphoneGranted || ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (hasMic && !settings.sleepModeEnabled) {
+        if (hasMic && !settings.sleepModeEnabled && !isSessionActive) {
             viewModel.startGeminiLiveSession(onRequestMicPermission)
         }
     }

@@ -20,13 +20,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -41,6 +46,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.sin
@@ -193,7 +199,10 @@ internal class CustomHttpVoiceLiveConnector(
     private val active = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
     private val processingTurn = AtomicBoolean(false)
+    private val turnMutex = Mutex()
     private val history = ArrayList<AgentBrain.LiveHistoryMessage>()
+    @Volatile
+    private var activeSpeechDeferred: CompletableDeferred<Unit>? = null
     private var mainLoopJob: Job? = null
     private var rmsJob: Job? = null
 
@@ -201,7 +210,9 @@ internal class CustomHttpVoiceLiveConnector(
         stop()
         active.set(true)
         muted.set(initialMuted)
-        history.clear()
+        synchronized(history) {
+            history.clear()
+        }
 
         val settings = settingsProvider()
         val modelLabel = settings.customModelName.trim().ifBlank { "custom-model" }
@@ -270,6 +281,7 @@ internal class CustomHttpVoiceLiveConnector(
         val clean = text.trim()
         if (clean.isEmpty() || !active.get()) return
         scope.launch {
+            activeSpeechDeferred?.complete(Unit)
             runCatching { voiceEngine.stopListening() }
             runCatching { voiceEngine.stopSpeaking() }
             processUserTurn(clean)
@@ -278,6 +290,8 @@ internal class CustomHttpVoiceLiveConnector(
 
     fun stop() {
         active.set(false)
+        activeSpeechDeferred?.complete(Unit)
+        activeSpeechDeferred = null
         mainLoopJob?.cancel()
         mainLoopJob = null
         rmsJob?.cancel()
@@ -362,8 +376,9 @@ internal class CustomHttpVoiceLiveConnector(
             )
         }
 
-    private suspend fun processUserTurn(userInput: String) {
-        if (!processingTurn.compareAndSet(false, true)) return
+    private suspend fun processUserTurn(userInput: String) = turnMutex.withLock {
+        if (!active.get()) return@withLock
+        processingTurn.set(true)
         try {
             val settings = settingsProvider()
             onStateUpdate {
@@ -402,16 +417,17 @@ internal class CustomHttpVoiceLiveConnector(
                 Base64.encodeToString(it, Base64.NO_WRAP)
             }
 
+            val turnHistory = synchronized(history) { history.toMutableList() }
             var currentPrompt = userInput
             var currentImage = base64Jpeg
             var spokenReply = ""
 
             for (hop in 0 until 3) {
-                if (!active.get()) return
+                if (!active.get()) return@withLock
                 val rawReply = agentBrain.executeCustomLiveChatTurn(
                     settings = settings,
                     systemPrompt = toolsDoc,
-                    history = history.toList(),
+                    history = turnHistory.toList(),
                     userPrompt = currentPrompt,
                     base64Jpeg = currentImage,
                     temperature = 0.72,
@@ -427,7 +443,7 @@ internal class CustomHttpVoiceLiveConnector(
 
                 val toolOutputs = StringBuilder()
                 for (tc in parsed.toolCalls) {
-                    if (!active.get()) return
+                    if (!active.get()) return@withLock
                     onStateUpdate {
                         it.copy(
                             connectionState = GeminiLiveConnectionState.THINKING_TOOL,
@@ -440,8 +456,8 @@ internal class CustomHttpVoiceLiveConnector(
                 }
                 onStateUpdate { it.copy(activeToolLabel = null) }
 
-                history.add(AgentBrain.LiveHistoryMessage("user", currentPrompt))
-                history.add(AgentBrain.LiveHistoryMessage("assistant", rawReply.take(400)))
+                turnHistory.add(AgentBrain.LiveHistoryMessage("user", currentPrompt))
+                turnHistory.add(AgentBrain.LiveHistoryMessage("assistant", rawReply.take(400)))
                 currentPrompt = "Hasil eksekusi tool:\n$toolOutputs\nSampaikan hasilnya ke ${settings.userCallName.ifBlank { "Bos" }} dalam 1-3 kalimat lisan alami tanpa markdown atau JSON."
             }
 
@@ -504,10 +520,9 @@ internal class CustomHttpVoiceLiveConnector(
             delay(900L)
             return
         }
-        suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation {
-                runCatching { voiceEngine.stopSpeaking() }
-            }
+        val done = CompletableDeferred<Unit>()
+        activeSpeechDeferred = done
+        try {
             voiceEngine.speakAndThen(
                 text = text,
                 localeTag = settings.voiceLocaleTag,
@@ -517,9 +532,20 @@ internal class CustomHttpVoiceLiveConnector(
                 customVoiceName = settings.customTtsVoiceName,
                 postSpeakSettleMs = 260L,
                 onFinished = {
-                    if (cont.isActive) cont.resume(Unit)
+                    done.complete(Unit)
                 }
             )
+            val maxWaitMs = VoiceEngine.estimateSpeechTimeoutMs(text, settings.speechRate) + 2_000L
+            withTimeoutOrNull(maxWaitMs) {
+                done.await()
+            }
+        } finally {
+            if (activeSpeechDeferred === done) {
+                activeSpeechDeferred = null
+            }
+            if (!done.isCompleted) {
+                runCatching { voiceEngine.stopSpeaking() }
+            }
         }
     }
 
@@ -590,6 +616,12 @@ internal class CustomRealtimeWsLiveConnector(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val active = AtomicBoolean(false)
     private val muted = AtomicBoolean(false)
+    private val wsSupportsImageInput = AtomicBoolean(true)
+    private val sessionGeneration = AtomicLong(0L)
+    private val playbackChannel = Channel<ByteArray>(
+        capacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
 
     private val okHttpClient by lazy {
         OkHttpClient.Builder()
@@ -615,23 +647,30 @@ internal class CustomRealtimeWsLiveConnector(
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
     private var micJob: Job? = null
+    private var playbackJob: Job? = null
     private var cameraLoopJob: Job? = null
     private var decayJob: Job? = null
     private var bluetoothActive: Boolean = false
 
     fun start(initialMuted: Boolean) {
         stop()
+        val myGen = sessionGeneration.incrementAndGet()
         active.set(true)
         muted.set(initialMuted)
+        wsSupportsImageInput.set(true)
+        lastCameraFrameSentAtMs = 0L
+        lastCameraFrameSizeBytes = -1
 
         val settings = settingsProvider()
         val wsUrl = buildRealtimeWebSocketUrl(settings.customEndpointUrl, settings.customModelName)
         if (wsUrl.isBlank()) {
+            active.set(false)
             onFatalError("URL WebSocket Custom Endpoint belum diisi.")
             return
         }
         val httpEquiv = SettingsRepository.toHttpEquivUrl(wsUrl).toHttpUrlOrNull()
         if (httpEquiv == null) {
+            active.set(false)
             onFatalError("Format URL WebSocket tidak valid: ${settings.customEndpointUrl}")
             return
         }
@@ -649,7 +688,7 @@ internal class CustomRealtimeWsLiveConnector(
 
         scope.launch {
             val sysPrompt = systemPromptProvider()
-            if (!active.get()) return@launch
+            if (!active.get() || sessionGeneration.get() != myGen) return@launch
 
             val reqBuilder = Request.Builder().url(wsUrl)
             val cleanKey = settings.customApiKey.trim()
@@ -667,30 +706,44 @@ internal class CustomRealtimeWsLiveConnector(
 
             webSocket = okHttpClient.newWebSocket(reqBuilder.build(), object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    if (!active.get()) {
+                    if (sessionGeneration.get() != myGen || !active.get()) {
                         webSocket.close(1000, "stopped")
                         return
                     }
-                    sendInitialSetup(webSocket, settings, sysPrompt)
-                    startAudioAndCameraPipelines(webSocket, settings)
+                    runCatching {
+                        sendInitialSetup(webSocket, settings, sysPrompt)
+                        startAudioAndCameraPipelines(webSocket, settings)
+                    }.onFailure { err ->
+                        Log.e(TAG, "Gagal inisialisasi sesi WebSocket Realtime", err)
+                        if (sessionGeneration.get() == myGen) {
+                            active.set(false)
+                            this@CustomRealtimeWsLiveConnector.webSocket = null
+                            tearDownHardware()
+                            runCatching { webSocket.close(1000, "init_error") }
+                            onFatalError(err.localizedMessage ?: "Gagal memulai sesi audio WebSocket Live.")
+                        }
+                    }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    if (!active.get()) return
+                    if (sessionGeneration.get() != myGen || !active.get()) return
                     handleIncomingJson(webSocket, text)
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (sessionGeneration.get() != myGen) return
                     if (active.get() && code != 1000) {
                         active.set(false)
+                        this@CustomRealtimeWsLiveConnector.webSocket = null
                         tearDownHardware()
                         onFatalError("Koneksi WebSocket ditutup ($code: ${reason.ifBlank { "selesai" }}).")
                     }
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (!active.get()) return
+                    if (sessionGeneration.get() != myGen || !active.get()) return
                     active.set(false)
+                    this@CustomRealtimeWsLiveConnector.webSocket = null
                     tearDownHardware()
                     val code = response?.code
                     val rawWasHttpScheme = !settings.customEndpointUrl.trim().startsWith("ws://", ignoreCase = true) &&
@@ -767,9 +820,12 @@ internal class CustomRealtimeWsLiveConnector(
     }
 
     fun stop() {
+        sessionGeneration.incrementAndGet()
         active.set(false)
         micJob?.cancel()
         micJob = null
+        playbackJob?.cancel()
+        playbackJob = null
         cameraLoopJob?.cancel()
         cameraLoopJob = null
         decayJob?.cancel()
@@ -781,10 +837,13 @@ internal class CustomRealtimeWsLiveConnector(
 
     private fun sendInitialSetup(ws: WebSocket, settings: AndeeSettings, systemPrompt: String) {
         if (isGeminiBidiProtocol) {
+            val cleanModel = settings.customModelName.trim()
+                .removePrefix("models/")
+                .ifBlank { GeminiLiveMaskEngine.PRIMARY_LIVE_MODEL }
             val setup = JSONObject().put(
                 "setup",
                 JSONObject()
-                    .put("model", "models/${settings.customModelName.trim().ifBlank { GeminiLiveMaskEngine.PRIMARY_LIVE_MODEL }}")
+                    .put("model", "models/$cleanModel")
                     .put(
                         "generationConfig",
                         JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
@@ -876,6 +935,23 @@ internal class CustomRealtimeWsLiveConnector(
 
         micJob = scope.launch {
             streamMic(ws)
+        }
+        playbackJob = scope.launch {
+            for (pcm in playbackChannel) {
+                if (!isActive || !active.get()) break
+                val speaker = audioTrack ?: continue
+                if (speaker.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    runCatching { speaker.play() }
+                }
+                var offset = 0
+                while (offset < pcm.size && active.get()) {
+                    val written = runCatching {
+                        speaker.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                    }.getOrDefault(-1)
+                    if (written <= 0) break
+                    offset += written
+                }
+            }
         }
         cameraLoopJob = scope.launch {
             while (isActive && active.get()) {
@@ -984,6 +1060,7 @@ internal class CustomRealtimeWsLiveConnector(
     }
 
     private fun sendCameraFrameInternal(ws: WebSocket, force: Boolean) {
+        if (!isGeminiBidiProtocol && !wsSupportsImageInput.get()) return
         val jpeg = latestCameraJpegProvider() ?: return
         if (jpeg.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -1094,7 +1171,20 @@ internal class CustomRealtimeWsLiveConnector(
             "error" -> {
                 val msg = json.optJSONObject("error")?.optString("message").orEmpty()
                 if (msg.isNotBlank()) {
-                    onStateUpdate { it.copy(errorMessage = msg) }
+                    val lower = msg.lowercase()
+                    val isUnsupportedImageErr = (lower.contains("image") || lower.contains("input_image") || lower.contains("image_url")) &&
+                        (lower.contains("not support") || lower.contains("unsupported") || lower.contains("invalid") || lower.contains("unknown"))
+                    if (isUnsupportedImageErr) {
+                        wsSupportsImageInput.set(false)
+                        onStateUpdate {
+                            it.copy(
+                                statusMessage = "Model WS ini khusus audio (kamera belum didukung endpoint)",
+                                errorMessage = null
+                            )
+                        }
+                    } else {
+                        onStateUpdate { it.copy(errorMessage = msg) }
+                    }
                 }
             }
             "input_audio_buffer.speech_started" -> {
@@ -1171,8 +1261,7 @@ internal class CustomRealtimeWsLiveConnector(
 
     private fun playPcm24kBase64(b64: String) {
         val pcm = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return
-        if (pcm.isEmpty()) return
-        val player = audioTrack ?: return
+        if (pcm.isEmpty() || audioTrack == null || !active.get()) return
         lastSpeakerChunkAtMs = System.currentTimeMillis()
         val rms = computePcm16RmsNormalized(pcm, pcm.size)
         onStateUpdate {
@@ -1182,18 +1271,13 @@ internal class CustomRealtimeWsLiveConnector(
                 statusMessage = "WebSocket Live berbicara..."
             )
         }
-        if (player.playState != AudioTrack.PLAYSTATE_PLAYING) {
-            runCatching { player.play() }
-        }
-        var offset = 0
-        while (offset < pcm.size && active.get()) {
-            val written = player.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
-            if (written <= 0) break
-            offset += written
-        }
+        playbackChannel.trySend(pcm)
     }
 
     private fun flushSpeakerBuffer() {
+        while (playbackChannel.tryReceive().isSuccess) {
+            // Drain queued chunks immediately on barge-in / interruption
+        }
         val player = audioTrack
         if (player != null) {
             runCatching {
@@ -1239,6 +1323,9 @@ internal class CustomRealtimeWsLiveConnector(
     }
 
     private fun tearDownHardware() {
+        while (playbackChannel.tryReceive().isSuccess) {
+            // Drain pending audio chunks
+        }
         if (bluetoothActive) {
             runCatching { voiceEngine.bluetoothRouter.releaseBluetoothMicRoute() }
             bluetoothActive = false
