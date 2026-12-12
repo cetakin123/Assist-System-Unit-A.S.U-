@@ -128,6 +128,7 @@ dependencies {
   implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   // implementation(libs.jtransforms)
+  implementation(libs.play.services.auth)
   implementation(libs.play.services.location)
   implementation(libs.retrofit)
   // implementation(libs.shizuku.api)

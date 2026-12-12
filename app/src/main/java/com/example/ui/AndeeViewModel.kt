@@ -414,10 +414,16 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun signInWithGoogle(activityContext: Context) {
+    fun signInWithGoogle(
+        activityContext: Context,
+        onLaunchLegacySignInIntent: ((android.content.Intent) -> Unit)? = null
+    ) {
         autoSignInJob?.cancel()
         viewModelScope.launch {
-            val res = AndeeRuntime.googleAuthManager.signInWithGoogle(activityContext)
+            val res = AndeeRuntime.googleAuthManager.signInWithGoogle(
+                activityContext = activityContext,
+                onLaunchLegacySignInIntent = onLaunchLegacySignInIntent
+            )
             res.getOrNull()?.let { user ->
                 AndeeRuntime.startCloudSyncForUser(user.uid)
                 if (settings.value.gpsAutoLocationEnabled) {
@@ -429,10 +435,9 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun signInWithGoogleViaBrowser(activityContext: Context) {
-        autoSignInJob?.cancel()
+    fun handleLegacyGoogleSignInResult(resultCode: Int, data: android.content.Intent?) {
         viewModelScope.launch {
-            val res = AndeeRuntime.googleAuthManager.signInWithGoogleViaBrowser(activityContext)
+            val res = AndeeRuntime.googleAuthManager.handleLegacyGoogleSignInResult(resultCode, data)
             res.getOrNull()?.let { user ->
                 AndeeRuntime.startCloudSyncForUser(user.uid)
                 if (settings.value.gpsAutoLocationEnabled) {

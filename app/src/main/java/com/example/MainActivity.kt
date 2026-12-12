@@ -150,6 +150,7 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val handled = runCatching {
             AndeeRuntime.ensureInitialized(applicationContext)
@@ -337,6 +338,12 @@ private fun AndeeRootApp(
         )
     }
 
+    val legacyGoogleSignInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        viewModel.handleLegacyGoogleSignInResult(result.resultCode, result.data)
+    }
+
     val importGoogleServicesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -364,8 +371,11 @@ private fun AndeeRootApp(
                 permissionStatus = permissionStatus,
                 signedInEmail = signedInEmail,
                 firebaseConfigRevision = firebaseConfigRevision,
-                onGoogleSignInClick = { viewModel.signInWithGoogle(context) },
-                onGoogleBrowserSignInClick = { viewModel.signInWithGoogleViaBrowser(context) },
+                onGoogleSignInClick = {
+                    viewModel.signInWithGoogle(context) { intent ->
+                        legacyGoogleSignInLauncher.launch(intent)
+                    }
+                },
                 onImportGoogleServicesClick = {
                     importGoogleServicesLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
                 },

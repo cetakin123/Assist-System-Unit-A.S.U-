@@ -98,17 +98,16 @@ class FirstSetupAndAuthUiTest {
     }
 
     @Test
-    fun `first setup screen renders browser google sign in fallback when signed out`() {
-        var browserFallbackClicked = false
+    fun `first setup screen renders single clean google sign in button when signed out`() {
+        var primaryClicked = false
         composeRule.setContent {
             AndeeTheme(darkTheme = true) {
                 FirstSetupAndAuthScreen(
-                    authState = AuthUiState.Error("Pemilihan akun Google terputus sebelum masuk."),
+                    authState = AuthUiState.Error("Pemilihan akun Google dibatalkan atau terputus. Ketuk Masuk dengan Google untuk mencoba lagi."),
                     settings = AndeeSettings(agentCallName = "A.S.U", userCallName = "Bos"),
                     permissionStatus = PermissionStatusSnapshot(),
                     signedInEmail = null,
-                    onGoogleSignInClick = {},
-                    onGoogleBrowserSignInClick = { browserFallbackClicked = true },
+                    onGoogleSignInClick = { primaryClicked = true },
                     onRequestLocationPermission = {},
                     onRequestMicPermission = {},
                     onOpenOverlaySettings = {},
@@ -120,8 +119,23 @@ class FirstSetupAndAuthUiTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("btn_google_sign_in_browser").performScrollTo().performClick()
-        assertTrue(browserFallbackClicked)
+        composeRule.onNodeWithTag("btn_google_sign_in").performScrollTo().performClick()
+        assertTrue(primaryClicked)
+        composeRule.onNodeWithTag("btn_google_sign_in_browser").assertDoesNotExist()
+    }
+
+    @Test
+    fun `legacy google sign in cancellation resets auth state to idle`() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val authManager = com.example.data.GoogleAuthManager(ctx)
+        kotlinx.coroutines.runBlocking {
+            val result = authManager.handleLegacyGoogleSignInResult(
+                resultCode = android.app.Activity.RESULT_CANCELED,
+                data = null
+            )
+            assertTrue(result.isSuccess)
+        }
+        assertEquals(AuthUiState.Idle, authManager.authState.value)
     }
 }
 
