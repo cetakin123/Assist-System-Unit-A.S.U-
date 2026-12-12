@@ -365,6 +365,7 @@ private fun AndeeRootApp(
                 signedInEmail = signedInEmail,
                 firebaseConfigRevision = firebaseConfigRevision,
                 onGoogleSignInClick = { viewModel.signInWithGoogle(context) },
+                onGoogleBrowserSignInClick = { viewModel.signInWithGoogleViaBrowser(context) },
                 onImportGoogleServicesClick = {
                     importGoogleServicesLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
                 },

@@ -96,6 +96,33 @@ class FirstSetupAndAuthUiTest {
         assertEquals("A.S.U", finishedAgent)
         assertEquals("Bos", finishedUser)
     }
+
+    @Test
+    fun `first setup screen renders browser google sign in fallback when signed out`() {
+        var browserFallbackClicked = false
+        composeRule.setContent {
+            AndeeTheme(darkTheme = true) {
+                FirstSetupAndAuthScreen(
+                    authState = AuthUiState.Error("Pemilihan akun Google terputus sebelum masuk."),
+                    settings = AndeeSettings(agentCallName = "A.S.U", userCallName = "Bos"),
+                    permissionStatus = PermissionStatusSnapshot(),
+                    signedInEmail = null,
+                    onGoogleSignInClick = {},
+                    onGoogleBrowserSignInClick = { browserFallbackClicked = true },
+                    onRequestLocationPermission = {},
+                    onRequestMicPermission = {},
+                    onOpenOverlaySettings = {},
+                    onOpenAccessibilitySetup = {},
+                    onToggleBankingSafeMode = {},
+                    onToggleGpsAutoSync = {},
+                    onFinishFirstSetup = { _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn_google_sign_in_browser").performScrollTo().performClick()
+        assertTrue(browserFallbackClicked)
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)

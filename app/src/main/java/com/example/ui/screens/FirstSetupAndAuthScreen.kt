@@ -72,6 +72,7 @@ fun FirstSetupAndAuthScreen(
     signedInEmail: String?,
     firebaseConfigRevision: Int = 0,
     onGoogleSignInClick: () -> Unit,
+    onGoogleBrowserSignInClick: (() -> Unit)? = null,
     onImportGoogleServicesClick: (() -> Unit)? = null,
     onRequestLocationPermission: () -> Unit,
     onRequestMicPermission: () -> Unit,
@@ -276,6 +277,27 @@ fun FirstSetupAndAuthScreen(
                         Text(
                             text = stringResource(R.string.setup_sign_in_google),
                             style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                }
+
+                if (onGoogleBrowserSignInClick != null) {
+                    OutlinedButton(
+                        onClick = onGoogleBrowserSignInClick,
+                        enabled = !isLoading,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("btn_google_sign_in_browser")
+                    ) {
+                        Text(
+                            text = if (!errorMsg.isNullOrBlank()) {
+                                "Login Google via Browser (Alternatif POCO / MIUI)"
+                            } else {
+                                "Gagal setelah pilih akun? Login via Browser"
+                            },
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
