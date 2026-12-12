@@ -156,6 +156,101 @@ class ColdLaunchWithoutFirebaseTest {
             com.example.core.ensureFirebaseAppInitialized(realCtx)
         }
     }
+
+    @Test
+    fun `runtime google services json import parses config and enables firebase init and web client id`() {
+        val realCtx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        com.google.firebase.FirebaseApp.getApps(realCtx).toList().forEach { runCatching { it.delete() } }
+
+        val emptyRes = object : android.content.res.Resources(
+            realCtx.resources.assets,
+            realCtx.resources.displayMetrics,
+            realCtx.resources.configuration
+        ) {
+            @Deprecated("Deprecated in Java")
+            override fun getIdentifier(name: String?, defType: String?, defPackage: String?): Int {
+                if (defType == "string" && name in setOf(
+                        "google_app_id",
+                        "google_api_key",
+                        "project_id",
+                        "gcm_defaultSenderId",
+                        "google_storage_bucket",
+                        "default_web_client_id",
+                        "firestore_database_id"
+                    )
+                ) {
+                    return 0
+                }
+                return super.getIdentifier(name, defType, defPackage)
+            }
+        }
+        val fakeCtx = object : android.content.ContextWrapper(realCtx) {
+            override fun getApplicationContext(): android.content.Context = this
+            override fun getPackageName(): String = "com.test.no_firebase"
+            override fun getResources(): android.content.res.Resources = emptyRes
+        }
+
+        val sampleJson = """
+            {
+              "project_info": {
+                "project_number": "1234567890",
+                "project_id": "sample-project-id",
+                "storage_bucket": "sample-project-id.firebasestorage.app"
+              },
+              "client": [
+                {
+                  "client_info": {
+                    "mobilesdk_app_id": "1:1234567890:android:abcdef123456",
+                    "android_client_info": {
+                      "package_name": "com.test.no_firebase"
+                    }
+                  },
+                  "oauth_client": [
+                    {
+                      "client_id": "1234567890-webtest.apps.googleusercontent.com",
+                      "client_type": 3
+                    }
+                  ],
+                  "api_key": [
+                    {
+                      "current_key": "FakeTestKeyValue1234567890"
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        try {
+            val parsed = com.example.core.parseGoogleServicesJson(sampleJson, "com.test.no_firebase")
+            assertEquals("com.test.no_firebase", parsed?.packageName)
+            assertEquals("1:1234567890:android:abcdef123456", parsed?.appId)
+            assertEquals("FakeTestKeyValue1234567890", parsed?.apiKey)
+            assertEquals("sample-project-id", parsed?.projectId)
+            assertEquals("1234567890-webtest.apps.googleusercontent.com", parsed?.webClientId)
+
+            val wrongPkgJson = sampleJson.replace("com.test.no_firebase", "com.other.pkg")
+            val mismatchResult = com.example.core.importGoogleServicesJson(fakeCtx, wrongPkgJson)
+            assertTrue(mismatchResult.isFailure)
+
+            val importResult = com.example.core.importGoogleServicesJson(fakeCtx, sampleJson)
+            assertTrue("Expected import success, got: ${importResult.exceptionOrNull()}", importResult.isSuccess)
+            assertEquals(
+                "1234567890-webtest.apps.googleusercontent.com",
+                com.example.core.getRuntimeGoogleWebClientId(fakeCtx)
+            )
+            assertTrue(com.google.firebase.FirebaseApp.getApps(fakeCtx).isNotEmpty())
+            assertEquals(null, com.example.core.lastFirebaseInitDiagnostic)
+        } finally {
+            com.google.firebase.FirebaseApp.getApps(fakeCtx).toList().forEach { runCatching { it.delete() } }
+            fakeCtx.getSharedPreferences("asu_runtime_google_services", android.content.Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+            com.example.core.ensureFirebaseAppInitialized(realCtx)
+        }
+    }
 }
+
 
 

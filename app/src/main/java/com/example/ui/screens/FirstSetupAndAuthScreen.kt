@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,6 +45,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,7 +70,9 @@ fun FirstSetupAndAuthScreen(
     settings: AndeeSettings,
     permissionStatus: PermissionStatusSnapshot,
     signedInEmail: String?,
+    firebaseConfigRevision: Int = 0,
     onGoogleSignInClick: () -> Unit,
+    onImportGoogleServicesClick: (() -> Unit)? = null,
     onRequestLocationPermission: () -> Unit,
     onRequestMicPermission: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
@@ -195,9 +199,11 @@ fun FirstSetupAndAuthScreen(
                     }
                 }
 
-                val firebaseDiag = com.example.core.lastFirebaseInitDiagnostic
+                val firebaseDiag = remember(firebaseConfigRevision, authState) {
+                    com.example.core.lastFirebaseInitDiagnostic
+                }
                 val bannerError = errorMsg ?: firebaseDiag?.let {
-                    "Konfigurasi Firebase belum aktif di APK ini ($it). Pastikan app/google-services.json atau GitHub Secret GOOGLE_SERVICES_JSON sudah terpasang lalu build ulang APK."
+                    "Konfigurasi Firebase belum aktif di APK ini. Jika memakai APK dari GitHub Actions, isi GitHub Secret GOOGLE_SERVICES_JSON lalu build ulang, atau export APK langsung dari AI Studio, atau muat file google-services.json di bawah."
                 }
                 if (!bannerError.isNullOrBlank()) {
                     Surface(
@@ -205,12 +211,44 @@ fun FirstSetupAndAuthScreen(
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = bannerError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = bannerError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            if (onImportGoogleServicesClick != null &&
+                                (firebaseDiag != null || bannerError.contains("google-services.json", ignoreCase = true))
+                            ) {
+                                OutlinedButton(
+                                    onClick = onImportGoogleServicesClick,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("btn_import_google_services")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.UploadFile,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.size(8.dp))
+                                    Text(
+                                        text = "Pilih File google-services.json",
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

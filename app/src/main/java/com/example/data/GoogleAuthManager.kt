@@ -238,13 +238,17 @@ class GoogleAuthManager(private val appContext: Context) {
         }
     }
 
-    private fun resolveDefaultWebClientId(context: Context): String = runCatching {
-        @Suppress("DiscouragedApi")
-        val resId = context.resources.getIdentifier(
-            "default_web_client_id",
-            "string",
-            context.packageName
-        )
-        if (resId != 0) context.getString(resId) else ""
-    }.getOrNull().orEmpty()
+    private fun resolveDefaultWebClientId(context: Context): String {
+        val fromRes = runCatching {
+            @Suppress("DiscouragedApi")
+            val resId = context.resources.getIdentifier(
+                "default_web_client_id",
+                "string",
+                context.packageName
+            )
+            if (resId != 0) context.getString(resId) else ""
+        }.getOrNull().orEmpty()
+        if (fromRes.isNotBlank()) return fromRes
+        return com.example.core.getRuntimeGoogleWebClientId(context).orEmpty()
+    }
 }

@@ -371,6 +371,33 @@ class AndeeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val _firebaseConfigRevision = MutableStateFlow(0)
+    val firebaseConfigRevision: StateFlow<Int> = _firebaseConfigRevision
+
+    fun clearAuthError() {
+        AndeeRuntime.googleAuthManager.clearError()
+    }
+
+    fun importGoogleServicesJsonFromUri(uri: Uri, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = getApplication<Application>().contentResolver
+                    val rawJson = resolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: throw IllegalStateException("Tidak dapat membaca file yang dipilih.")
+                    com.example.core.importGoogleServicesJson(getApplication(), rawJson).getOrThrow()
+                }
+            }
+            if (res.isSuccess) {
+                AndeeRuntime.googleAuthManager.clearError()
+                AndeeRuntime.googleAuthManager.refreshCurrentUser()
+                _firebaseConfigRevision.value = _firebaseConfigRevision.value + 1
+            }
+            onResult(res)
+        }
+    }
+
     fun refreshAuthUser() {
         AndeeRuntime.googleAuthManager.refreshCurrentUser()
     }

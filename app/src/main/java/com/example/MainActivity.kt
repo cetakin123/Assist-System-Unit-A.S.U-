@@ -179,13 +179,15 @@ private fun AndeeRootApp(
     val authState by viewModel.authState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val permissionStatus by viewModel.permissionStatus.collectAsStateWithLifecycle()
+    val firebaseConfigRevision by viewModel.firebaseConfigRevision.collectAsStateWithLifecycle()
     val pendingOpenLiveMode by openLiveModeTrigger.collectAsStateWithLifecycle()
 
     var firebaseUser by remember {
         mutableStateOf(runCatching { Firebase.auth.currentUser }.getOrNull())
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(firebaseConfigRevision) {
+        firebaseUser = runCatching { Firebase.auth.currentUser }.getOrNull()
         val listener = FirebaseAuth.AuthStateListener { auth ->
             firebaseUser = auth.currentUser
             viewModel.refreshAuthUser()
@@ -335,6 +337,21 @@ private fun AndeeRootApp(
         )
     }
 
+    val importGoogleServicesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importGoogleServicesJsonFromUri(uri) { result ->
+                coroutineScope.launch {
+                    val msg = result.getOrElse {
+                        it.localizedMessage ?: "Gagal memuat google-services.json."
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                }
+            }
+        }
+    }
+
     if (currentUid == null || !settings.firstSetupCompleted) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -346,7 +363,11 @@ private fun AndeeRootApp(
                 settings = settings,
                 permissionStatus = permissionStatus,
                 signedInEmail = signedInEmail,
+                firebaseConfigRevision = firebaseConfigRevision,
                 onGoogleSignInClick = { viewModel.signInWithGoogle(context) },
+                onImportGoogleServicesClick = {
+                    importGoogleServicesLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                },
                 onRequestLocationPermission = requestLocation,
                 onRequestMicPermission = requestMic,
                 onOpenOverlaySettings = { viewModel.permissionsController.openOverlaySettings() },

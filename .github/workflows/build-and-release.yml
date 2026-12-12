@@ -316,9 +316,16 @@ jobs:
               print(f"Firebase google-services.json terverifikasi untuk {target_pkg}.")
           PY
           else
-            echo "::warning::app/google-services.json tidak ditemukan dan secret GOOGLE_SERVICES_JSON belum diisi."
+            echo "::warning::app/google-services.json tidak ditemukan dan secret GOOGLE_SERVICES_JSON belum diisi. Login Google tidak akan aktif sampai secret tersebut diisi atau file dimuat manual di aplikasi."
+            {
+              echo "### Perhatian: Konfigurasi Firebase Belum Terpasang"
+              echo "File \`app/google-services.json\` tidak terbawa ke GitHub dan secret \`GOOGLE_SERVICES_JSON\` belum diisi, sehingga **Login Google** pada APK ini membutuhkan:"
+              echo "1. Salin isi \`app/google-services.json\` dari AI Studio ke **GitHub Repository -> Settings -> Secrets and variables -> Actions -> GOOGLE_SERVICES_JSON** lalu jalankan ulang workflow ini, **atau**"
+              echo "2. Export/build APK langsung dari menu AI Studio, **atau**"
+              echo "3. Pilih file \`google-services.json\` langsung lewat tombol di layar login aplikasi."
+            } >> "$GITHUB_STEP_SUMMARY"
             if [ -f /tmp/release_notes.txt ]; then
-              printf '\nCatatan Firebase: Secret GOOGLE_SERVICES_JSON belum diatur di GitHub Actions.\n' >> /tmp/release_notes.txt
+              printf '\nPerhatian Firebase: Secret GOOGLE_SERVICES_JSON belum diatur di GitHub Actions.\n' >> /tmp/release_notes.txt
             fi
           fi
 
