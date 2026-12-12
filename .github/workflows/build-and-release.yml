@@ -77,6 +77,64 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Prepare & verify Firebase google-services.json
+        env:
+          SECRET_GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          SECRET_GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "${SECRET_GOOGLE_SERVICES_JSON:-}" ]; then
+              printf '%s' "$SECRET_GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Memulihkan app/google-services.json dari GitHub Secret GOOGLE_SERVICES_JSON."
+            elif [ -n "${SECRET_GOOGLE_SERVICES_JSON_B64:-}" ]; then
+              python3 -c '
+          import base64, os, sys
+          raw = os.environ.get("SECRET_GOOGLE_SERVICES_JSON_B64", "")
+          cleaned = "".join(raw.split())
+          sys.stdout.buffer.write(base64.b64decode(cleaned))
+          ' > app/google-services.json
+              echo "Memulihkan app/google-services.json dari GitHub Secret GOOGLE_SERVICES_JSON_B64."
+            fi
+          fi
+
+          if [ -f app/google-services.json ]; then
+            python3 - <<'PY'
+          import json, os, re
+          with open("app/build.gradle.kts", "r", encoding="utf-8") as gf:
+              gtext = gf.read()
+          app_id_match = re.search(r'applicationId\s*=\s*"([^"]+)"', gtext)
+          target_pkg = app_id_match.group(1) if app_id_match else "com.andee.uslkje"
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          matched = [
+              c for c in data.get("client", [])
+              if c.get("client_info", {}).get("android_client_info", {}).get("package_name", "") == target_pkg
+          ]
+          if not matched:
+              print(f"::warning::app/google-services.json tidak berisi client {target_pkg}; Login Google & Firebase AI Logic mungkin tidak aktif.")
+          else:
+              hashes = [
+                  oc.get("android_info", {}).get("certificate_hash", "").lower()
+                  for c in matched
+                  for oc in c.get("oauth_client", [])
+                  if oc.get("client_type") == 1 and oc.get("android_info", {}).get("certificate_hash")
+              ]
+              print(f"Firebase google-services.json terverifikasi untuk {target_pkg} (certificate_hash={hashes or ['none']}).")
+          PY
+          else
+            echo "::warning::app/google-services.json tidak ditemukan dan secret GOOGLE_SERVICES_JSON belum diisi. Login Google tidak akan aktif sampai secret tersebut diisi atau file dimuat manual di aplikasi."
+            {
+              echo "### Perhatian: Konfigurasi Firebase Belum Terpasang"
+              echo "File \`app/google-services.json\` tidak terbawa ke GitHub dan secret \`GOOGLE_SERVICES_JSON\` belum diisi, sehingga **Login Google** pada APK ini membutuhkan:"
+              echo "1. Salin isi \`app/google-services.json\` dari AI Studio ke **GitHub Repository -> Settings -> Secrets and variables -> Actions -> GOOGLE_SERVICES_JSON** lalu jalankan ulang workflow ini, **atau**"
+              echo "2. Export/build APK langsung dari menu AI Studio, **atau**"
+              echo "3. Pilih file \`google-services.json\` langsung lewat tombol di layar login aplikasi."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Prepare signing keystore & auto version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,50 +144,113 @@ jobs:
         run: |
           set -euo pipefail
 
-          decode_b64_to_keystore() {
+          decode_b64_to_file() {
             python3 -c '
           import base64, sys
           raw = sys.stdin.read()
           cleaned = "".join(raw.split())
           sys.stdout.buffer.write(base64.b64decode(cleaned))
-          ' > debug.keystore
+          ' > "$1"
           }
 
           verify_keystore() {
-            keytool -list -keystore debug.keystore -storepass android -alias androiddebugkey >/dev/null 2>&1
+            keytool -list -keystore "$1" -storepass android -alias androiddebugkey >/dev/null 2>&1
           }
 
-          KEYSTORE_SOURCE=""
+          get_sha1() {
+            keytool -list -v -keystore "$1" -storepass android -alias androiddebugkey 2>/dev/null \
+              | grep -iE "SHA1:|SHA-1:" | head -n 1 | awk '{print $2}' || true
+          }
+
+          EXPECTED_HASHES=$(python3 - <<'PY'
+          import json, os, re
+          if not os.path.exists("app/google-services.json"):
+              print("")
+              raise SystemExit(0)
+          with open("app/build.gradle.kts", "r", encoding="utf-8") as gf:
+              gtext = gf.read()
+          m = re.search(r'applicationId\s*=\s*"([^"]+)"', gtext)
+          pkg = m.group(1) if m else "com.andee.uslkje"
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          hashes = []
+          for c in data.get("client", []):
+              if c.get("client_info", {}).get("android_client_info", {}).get("package_name", "") == pkg:
+                  for oc in c.get("oauth_client", []):
+                      h = oc.get("android_info", {}).get("certificate_hash", "").replace(":", "").lower().strip()
+                      if h:
+                          hashes.append(h)
+          print(",".join(hashes))
+          PY
+          )
+
+          matches_firebase_hash() {
+            local sha_norm
+            sha_norm=$(printf '%s' "$1" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+            [ -n "$sha_norm" ] && [ -n "$EXPECTED_HASHES" ] && printf ',%s,' "$EXPECTED_HASHES" | grep -q ",$sha_norm,"
+          }
+
+          rm -f /tmp/ks_repo.keystore /tmp/ks_secret.keystore debug.keystore
+          REPO_SHA1=""
+          SECRET_SHA1=""
+
+          if [ -f debug.keystore.base64 ]; then
+            decode_b64_to_file /tmp/ks_repo.keystore < debug.keystore.base64 || true
+            if [ -f /tmp/ks_repo.keystore ] && verify_keystore /tmp/ks_repo.keystore; then
+              REPO_SHA1=$(get_sha1 /tmp/ks_repo.keystore)
+            else
+              rm -f /tmp/ks_repo.keystore
+            fi
+          fi
+
           if [ -n "${SECRET_KEYSTORE_B64:-}" ]; then
-            printf '%s' "$SECRET_KEYSTORE_B64" | decode_b64_to_keystore || true
-            if [ -f debug.keystore ] && verify_keystore; then
-              KEYSTORE_SOURCE="github-secret"
+            printf '%s' "$SECRET_KEYSTORE_B64" | decode_b64_to_file /tmp/ks_secret.keystore || true
+            if [ -f /tmp/ks_secret.keystore ] && verify_keystore /tmp/ks_secret.keystore; then
+              SECRET_SHA1=$(get_sha1 /tmp/ks_secret.keystore)
             else
-              rm -f debug.keystore
+              rm -f /tmp/ks_secret.keystore
             fi
           fi
 
-          if [ -z "$KEYSTORE_SOURCE" ] && [ -f debug.keystore.base64 ]; then
-            decode_b64_to_keystore < debug.keystore.base64 || true
-            if [ -f debug.keystore ] && verify_keystore; then
-              KEYSTORE_SOURCE="repo-debug.keystore.base64"
-            else
-              rm -f debug.keystore
+          KEYSTORE_SOURCE=""
+          if [ -f /tmp/ks_repo.keystore ] && matches_firebase_hash "$REPO_SHA1"; then
+            cp /tmp/ks_repo.keystore debug.keystore
+            KEYSTORE_SOURCE="repo-debug.keystore.base64 (matched Firebase)"
+            if [ -n "$SECRET_SHA1" ] && ! matches_firebase_hash "$SECRET_SHA1"; then
+              echo "::warning::Secret ASU_DEBUG_KEYSTORE_BASE64 ($SECRET_SHA1) tidak cocok dengan google-services.json ($EXPECTED_HASHES), jadi memakai debug.keystore.base64 dari repo ($REPO_SHA1)."
             fi
-          fi
-
-          if [ -z "$KEYSTORE_SOURCE" ]; then
-            echo "::warning::debug.keystore.base64 tidak ditemukan/tidak valid. Membuat keystore sementara..."
+          elif [ -f /tmp/ks_secret.keystore ] && matches_firebase_hash "$SECRET_SHA1"; then
+            cp /tmp/ks_secret.keystore debug.keystore
+            KEYSTORE_SOURCE="github-secret (matched Firebase)"
+          elif [ -f /tmp/ks_repo.keystore ]; then
+            cp /tmp/ks_repo.keystore debug.keystore
+            KEYSTORE_SOURCE="repo-debug.keystore.base64"
+          elif [ -f /tmp/ks_secret.keystore ]; then
+            cp /tmp/ks_secret.keystore debug.keystore
+            KEYSTORE_SOURCE="github-secret"
+          else
+            echo "::warning::debug.keystore.base64 & secret ASU_DEBUG_KEYSTORE_BASE64 tidak ditemukan/valid. Membuat keystore sementara..."
             keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
             base64 -w 76 debug.keystore > debug.keystore.base64
             KEYSTORE_SOURCE="generated"
           fi
+          rm -f /tmp/ks_repo.keystore /tmp/ks_secret.keystore
 
           git fetch --tags --force >/dev/null 2>&1 || true
 
-          SIGN_SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -i "SHA256:" | head -n 1 | awk '{print $2}' || true)
-          echo "Keystore source: ${KEYSTORE_SOURCE}, SHA256=${SIGN_SHA256:-unknown}"
-          export SIGN_SHA256
+          SIGN_SHA1=$(get_sha1 debug.keystore)
+          SIGN_SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -iE "SHA256:|SHA-256:" | head -n 1 | awk '{print $2}' || true)
+          SHA1_MATCH_STATUS="unknown"
+          if [ -n "$EXPECTED_HASHES" ]; then
+            if matches_firebase_hash "$SIGN_SHA1"; then
+              SHA1_MATCH_STATUS="MATCHED"
+            else
+              SHA1_MATCH_STATUS="MISMATCH (APK SHA-1=$SIGN_SHA1, Firebase=$EXPECTED_HASHES)"
+              echo "::warning::SHA-1 keystore ($SIGN_SHA1) belum cocok dengan certificate_hash di google-services.json ($EXPECTED_HASHES). Login Google akan gagal dengan Developer Error 10 sampai SHA-1 ini ditambahkan ke Firebase Console atau debug.keystore.base64 yang cocok dipush ke GitHub."
+            fi
+          fi
+          echo "Keystore source: ${KEYSTORE_SOURCE}, SHA1=${SIGN_SHA1:-unknown}, SHA256=${SIGN_SHA256:-unknown}, FirebaseMatch=${SHA1_MATCH_STATUS}"
+          export SIGN_SHA1 SIGN_SHA256 SHA1_MATCH_STATUS
 
           python3 - <<'PY'
           import json
@@ -256,78 +377,35 @@ jobs:
           except Exception:
               pass
 
+          sign_sha1 = os.environ.get("SIGN_SHA1", "")
+          sign_sha = os.environ.get("SIGN_SHA256", "")
+          match_status = os.environ.get("SHA1_MATCH_STATUS", "unknown")
+
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
               env_f.write(f"RELEASE_TAG={target_tag}\n")
               env_f.write(f"CLEAN_VERSION={clean_ver}\n")
               env_f.write(f"VERSION_CODE={vcode}\n")
               env_f.write(f"APP_ID={app_id}\n")
               env_f.write(f"APK_NAME=ASU-{target_tag}.apk\n")
+              env_f.write(f"SIGN_SHA1={sign_sha1}\n")
+              env_f.write(f"SHA1_MATCH_STATUS={match_status}\n")
 
-          sign_sha = os.environ.get("SIGN_SHA256", "")
           notes_lines = [
               f"Rilis otomatis A.S.U {target_tag} (versionCode {vcode})."
           ]
           if commit_msg:
               notes_lines.append(f"Perubahan terbaru: {commit_msg}")
+          if sign_sha1:
+              notes_lines.append(f"Signing SHA-1: {sign_sha1} ({match_status})")
           if sign_sha:
               notes_lines.append(f"Signing SHA-256: {sign_sha[:23]}...")
+          if not os.path.exists("app/google-services.json"):
+              notes_lines.append("Perhatian Firebase: Secret GOOGLE_SERVICES_JSON belum diatur di GitHub Actions.")
           with open("/tmp/release_notes.txt", "w", encoding="utf-8") as nf:
               nf.write("\n".join(notes_lines))
 
           print(f"Resolved build -> appId={app_id}, tag={target_tag}, versionName={clean_ver}, versionCode={vcode}")
           PY
-
-      - name: Prepare & verify Firebase google-services.json
-        env:
-          SECRET_GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          SECRET_GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "${SECRET_GOOGLE_SERVICES_JSON:-}" ]; then
-              printf '%s' "$SECRET_GOOGLE_SERVICES_JSON" > app/google-services.json
-              echo "Memulihkan app/google-services.json dari GitHub Secret GOOGLE_SERVICES_JSON."
-            elif [ -n "${SECRET_GOOGLE_SERVICES_JSON_B64:-}" ]; then
-              python3 -c '
-          import base64, os, sys
-          raw = os.environ.get("SECRET_GOOGLE_SERVICES_JSON_B64", "")
-          cleaned = "".join(raw.split())
-          sys.stdout.buffer.write(base64.b64decode(cleaned))
-          ' > app/google-services.json
-              echo "Memulihkan app/google-services.json dari GitHub Secret GOOGLE_SERVICES_JSON_B64."
-            fi
-          fi
-
-          if [ -f app/google-services.json ]; then
-            python3 - <<'PY'
-          import json, os
-          target_pkg = os.environ.get("APP_ID", "com.andee.uslkje").strip()
-          with open("app/google-services.json", "r", encoding="utf-8") as f:
-              data = json.load(f)
-          pkgs = [
-              c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
-              for c in data.get("client", [])
-          ]
-          if target_pkg not in pkgs:
-              print(f"::warning::app/google-services.json tidak berisi client {target_pkg}; Firebase AI Logic mungkin tidak aktif.")
-          else:
-              print(f"Firebase google-services.json terverifikasi untuk {target_pkg}.")
-          PY
-          else
-            echo "::warning::app/google-services.json tidak ditemukan dan secret GOOGLE_SERVICES_JSON belum diisi. Login Google tidak akan aktif sampai secret tersebut diisi atau file dimuat manual di aplikasi."
-            {
-              echo "### Perhatian: Konfigurasi Firebase Belum Terpasang"
-              echo "File \`app/google-services.json\` tidak terbawa ke GitHub dan secret \`GOOGLE_SERVICES_JSON\` belum diisi, sehingga **Login Google** pada APK ini membutuhkan:"
-              echo "1. Salin isi \`app/google-services.json\` dari AI Studio ke **GitHub Repository -> Settings -> Secrets and variables -> Actions -> GOOGLE_SERVICES_JSON** lalu jalankan ulang workflow ini, **atau**"
-              echo "2. Export/build APK langsung dari menu AI Studio, **atau**"
-              echo "3. Pilih file \`google-services.json\` langsung lewat tombol di layar login aplikasi."
-            } >> "$GITHUB_STEP_SUMMARY"
-            if [ -f /tmp/release_notes.txt ]; then
-              printf '\nPerhatian Firebase: Secret GOOGLE_SERVICES_JSON belum diatur di GitHub Actions.\n' >> /tmp/release_notes.txt
-            fi
-          fi
 
       - name: Build Debug APK
         shell: bash
@@ -402,6 +480,7 @@ jobs:
             echo "- **App ID:** \`${{ env.APP_ID }}\`"
             echo "- **Versi:** \`${{ env.CLEAN_VERSION }}\` (versionCode \`${{ env.VERSION_CODE }}\`)"
             echo "- **Ukuran:** \`${APK_SIZE}\` bytes"
+            echo "- **Signing SHA-1:** \`${{ env.SIGN_SHA1 }}\` (${{ env.SHA1_MATCH_STATUS }})"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK Artifact

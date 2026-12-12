@@ -396,8 +396,7 @@ class GoogleAuthManager(private val appContext: Context) {
 
     private fun mapClassicApiException(e: ApiException): String {
         return when (e.statusCode) {
-            GoogleSignInStatusCodes.DEVELOPER_ERROR, 10 ->
-                "Gagal login Google (Developer Error 10): SHA-1 sertifikat APK belum cocok dengan project Firebase. Pastikan menggunakan APK resmi dari AI Studio atau keystore yang terdaftar."
+            GoogleSignInStatusCodes.DEVELOPER_ERROR, 10 -> buildDeveloperError10Message()
             GoogleSignInStatusCodes.NETWORK_ERROR, 7 ->
                 "Koneksi internet bermasalah saat menghubungi Google. Periksa jaringan lalu coba lagi."
             GoogleSignInStatusCodes.SIGN_IN_FAILED, 12500 ->
@@ -414,7 +413,7 @@ class GoogleAuthManager(private val appContext: Context) {
         return when {
             msg.contains("Developer error", ignoreCase = true) ||
                 msg.contains("10:", ignoreCase = true) ->
-                "Gagal login Google (Developer Error 10): SHA-1 sertifikat APK belum cocok dengan project Firebase."
+                buildDeveloperError10Message()
             msg.contains("Token used too early", ignoreCase = true) ||
                 msg.contains("expired", ignoreCase = true) ||
                 msg.contains("invalid-credential", ignoreCase = true) ->
@@ -426,6 +425,45 @@ class GoogleAuthManager(private val appContext: Context) {
             else ->
                 "Login Google gagal: ${e.localizedMessage ?: "Silakan coba lagi."}"
         }
+    }
+
+    private fun buildDeveloperError10Message(): String {
+        val sha1 = readApkSigningSha1(appContext)
+        val pkg = appContext.packageName
+        return buildString {
+            append("Gagal login Google (Developer Error 10): SHA-1 sertifikat APK belum cocok dengan project Firebase.")
+            if (!sha1.isNullOrBlank()) {
+                append("\nSHA-1 APK terpasang: $sha1 (package: $pkg)")
+                append("\nPasang ulang APK terbaru dari build AI Studio / GitHub yang memakai keystore terdaftar, atau tambahkan SHA-1 di atas ke Firebase Console.")
+            } else {
+                append(" Pastikan menggunakan APK resmi dari AI Studio atau keystore yang terdaftar.")
+            }
+        }
+    }
+
+    private fun readApkSigningSha1(context: Context): String? {
+        return runCatching {
+            val pm = context.packageManager
+            val rawCertBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val pkgInfo = pm.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                )
+                pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+                    ?: pkgInfo.signingInfo?.signingCertificateHistory?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                val pkgInfo = pm.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.GET_SIGNATURES
+                )
+                @Suppress("DEPRECATION")
+                pkgInfo.signatures?.firstOrNull()?.toByteArray()
+            }
+            val bytes = rawCertBytes ?: return null
+            val digest = java.security.MessageDigest.getInstance("SHA-1").digest(bytes)
+            digest.joinToString(":") { "%02X".format(it) }
+        }.getOrNull()
     }
 
     @Suppress("DEPRECATION")
