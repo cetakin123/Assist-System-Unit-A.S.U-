@@ -103,13 +103,19 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.core.AndeeRuntime
 import com.example.core.GeminiLiveConnectionState
 import com.example.core.LiveTransportMode
 import com.example.core.OrbMood
 import com.example.core.resolveLiveTransportMode
 import com.example.data.SettingsRepository
+import com.example.device.FloatingOrbService
+import com.example.device.LiveMiniVisorService
 import com.example.ui.AndeeViewModel
 import com.example.ui.components.GazeTarget
 import com.example.ui.components.LiveCameraPreviewBox
@@ -210,11 +216,31 @@ fun LiveFaceScreen(
         else -> 0f
     }
 
-    // Lock landscape orientation, immersive fullscreen bars, keep-screen-on, and stop Live + camera on exit
-    DisposableEffect(activity, view) {
+    val liveLifecycleOwner = LocalLifecycleOwner.current
+
+    // Lock landscape orientation, immersive fullscreen bars, keep-screen-on, separate Live from Orb, and stop Live + camera on exit
+    DisposableEffect(activity, view, liveLifecycleOwner) {
         val window = activity?.window
         val previousOrientation = activity?.requestedOrientation
             ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+        AndeeRuntime.setLiveFaceFullscreenVisible(true)
+        FloatingOrbService.setTemporarilyHiddenForLiveMode(true)
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    AndeeRuntime.setLiveFaceFullscreenVisible(true)
+                    FloatingOrbService.setTemporarilyHiddenForLiveMode(true)
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    AndeeRuntime.setLiveFaceFullscreenVisible(false)
+                    LiveMiniVisorService.ensureShownIfLiveActive(context)
+                }
+                else -> Unit
+            }
+        }
+        liveLifecycleOwner.lifecycle.addObserver(lifecycleObserver)
 
         if (activity != null) {
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -228,8 +254,12 @@ fun LiveFaceScreen(
         }
 
         onDispose {
+            liveLifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            AndeeRuntime.setLiveFaceFullscreenVisible(false)
             viewModel.setLiveCameraEnabled(false)
             viewModel.stopGeminiLiveSession()
+            LiveMiniVisorService.stop(context)
+            FloatingOrbService.setTemporarilyHiddenForLiveMode(false)
             if (activity != null) {
                 activity.requestedOrientation = previousOrientation
             }

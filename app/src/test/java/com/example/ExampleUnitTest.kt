@@ -1711,35 +1711,61 @@ class ExampleUnitTest {
     fun miniVisor_liveAutoShowAndRectangularBoundsAndTouchIndicatorLabels() {
         assertTrue(FloatingOrbService.VISOR_BASE_WIDTH_DP > FloatingOrbService.VISOR_BASE_HEIGHT_DP)
         assertTrue(
-            FloatingOrbService.shouldShowMiniVisorForLiveControl(
+            com.example.device.LiveMiniVisorService.shouldShowLiveMiniVisor(
                 isLiveActive = true,
-                sleepModeEnabled = false,
+                isFullscreenLiveVisible = false,
                 canDrawOverlays = true,
-                isOrbAlreadyRunning = false,
                 isSensitivePaused = false
             )
         )
         assertFalse(
-            FloatingOrbService.shouldShowMiniVisorForLiveControl(
+            com.example.device.LiveMiniVisorService.shouldShowLiveMiniVisor(
                 isLiveActive = true,
-                sleepModeEnabled = false,
+                isFullscreenLiveVisible = true,
                 canDrawOverlays = true,
-                isOrbAlreadyRunning = false,
+                isSensitivePaused = false
+            )
+        )
+        assertFalse(
+            com.example.device.LiveMiniVisorService.shouldShowLiveMiniVisor(
+                isLiveActive = true,
+                isFullscreenLiveVisible = false,
+                canDrawOverlays = true,
                 isSensitivePaused = true
             )
         )
         assertFalse(
-            FloatingOrbService.shouldShowMiniVisorForLiveControl(
+            com.example.device.LiveMiniVisorService.shouldShowLiveMiniVisor(
                 isLiveActive = false,
-                sleepModeEnabled = false,
+                isFullscreenLiveVisible = false,
                 canDrawOverlays = true,
-                isOrbAlreadyRunning = false,
                 isSensitivePaused = false
             )
         )
-        assertTrue(FloatingOrbService.isLiveStateActive(com.example.core.GeminiLiveConnectionState.LIVE_SPEAKING))
-        assertTrue(FloatingOrbService.isLiveStateActive(com.example.core.GeminiLiveConnectionState.THINKING_TOOL))
-        assertFalse(FloatingOrbService.isLiveStateActive(com.example.core.GeminiLiveConnectionState.DISCONNECTED))
+        // Regular Orb/Visor MUST NOT auto-show while Live mode is active
+        assertFalse(
+            FloatingOrbService.shouldAutoShowOrbOnAppHidden(
+                autoShowOrbWhenAppHidden = true,
+                sleepModeEnabled = false,
+                canDrawOverlays = true,
+                isOrbAlreadyRunning = false,
+                dismissedWhileHidden = false,
+                isLiveModeActive = true
+            )
+        )
+        assertTrue(
+            FloatingOrbService.shouldAutoShowOrbOnAppHidden(
+                autoShowOrbWhenAppHidden = true,
+                sleepModeEnabled = false,
+                canDrawOverlays = true,
+                isOrbAlreadyRunning = false,
+                dismissedWhileHidden = false,
+                isLiveModeActive = false
+            )
+        )
+        assertTrue(com.example.device.LiveMiniVisorService.isLiveStateActive(com.example.core.GeminiLiveConnectionState.LIVE_SPEAKING))
+        assertTrue(com.example.device.LiveMiniVisorService.isLiveStateActive(com.example.core.GeminiLiveConnectionState.THINKING_TOOL))
+        assertFalse(com.example.device.LiveMiniVisorService.isLiveStateActive(com.example.core.GeminiLiveConnectionState.DISCONNECTED))
 
         val placement = FloatingOrbService.computeOrbMenuPlacement(
             itemCount = 4,

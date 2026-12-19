@@ -132,8 +132,11 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 AndeeRuntime.setMainUiForeground(false)
                 if (Firebase.auth.currentUser != null) {
-                    FloatingOrbService.ensureAutoShownWhenAppHidden(applicationContext)
-                    FloatingOrbService.ensureShownForLiveIfActive(applicationContext)
+                    if (AndeeRuntime.isLiveModeActive()) {
+                        com.example.device.LiveMiniVisorService.ensureShownIfLiveActive(applicationContext)
+                    } else {
+                        FloatingOrbService.ensureAutoShownWhenAppHidden(applicationContext)
+                    }
                 }
             }
         }
@@ -144,8 +147,11 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 AndeeRuntime.setMainUiForeground(false)
                 if (Firebase.auth.currentUser != null) {
-                    FloatingOrbService.ensureAutoShownWhenAppHidden(applicationContext)
-                    FloatingOrbService.ensureShownForLiveIfActive(applicationContext)
+                    if (AndeeRuntime.isLiveModeActive()) {
+                        com.example.device.LiveMiniVisorService.ensureShownIfLiveActive(applicationContext)
+                    } else {
+                        FloatingOrbService.ensureAutoShownWhenAppHidden(applicationContext)
+                    }
                 }
             }
         }

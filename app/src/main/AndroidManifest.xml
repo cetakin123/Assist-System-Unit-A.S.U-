@@ -107,6 +107,16 @@
         </service>
 
         <service
+            android:name=".device.LiveMiniVisorService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Minimized A.S.U Live visor overlay while guiding and speaking over other apps" />
+        </service>
+
+        <service
             android:name=".device.AndeeNotificationListener"
             android:exported="true"
             android:label="@string/app_name"

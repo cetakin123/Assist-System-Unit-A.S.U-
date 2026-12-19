@@ -256,6 +256,7 @@ class AndeeAccessibilityService : AccessibilityService(),
                 val nowProtected = SensitiveAppGuard.isProtectionCurrentlyActive(settings)
                 if (wasProtected != nowProtected || enteredProtected) {
                     FloatingOrbService.setTemporarilyHiddenForSensitiveApp(nowProtected)
+                    LiveMiniVisorService.setTemporarilyHiddenForSensitiveApp(nowProtected)
                     updateServiceFlagsForSafety(nowProtected, settings.volumeShortcutEnabled)
                     if (nowProtected) {
                         detachScreenControlOverlays()
@@ -285,7 +286,7 @@ class AndeeAccessibilityService : AccessibilityService(),
                 lastOrbWatchdogCheckAt = now
                 runCatching {
                     AndeeRuntime.ensureInitialized(applicationContext)
-                    if (!AndeeRuntime.isFloatingOrbRunning.value) {
+                    if (!AndeeRuntime.isFloatingOrbRunning.value && !AndeeRuntime.isLiveModeActive()) {
                         val isOutsideOwnApp = pkg.isNotBlank() &&
                             pkg != packageName &&
                             !AndeeRuntime.isMainUiForeground.value
@@ -606,6 +607,7 @@ class AndeeAccessibilityService : AccessibilityService(),
             }.collect { (overlayState, settings) ->
                 val isSafePaused = SensitiveAppGuard.isProtectionCurrentlyActive(settings)
                 FloatingOrbService.setTemporarilyHiddenForSensitiveApp(isSafePaused)
+                LiveMiniVisorService.setTemporarilyHiddenForSensitiveApp(isSafePaused)
                 updateServiceFlagsForSafety(isSafePaused, settings.volumeShortcutEnabled)
                 if (isSafePaused || !settings.screenControlOverlayEnabled || overlayState is ScreenControlOverlayState.Hidden) {
                     detachScreenControlOverlays()
@@ -722,6 +724,7 @@ class AndeeAccessibilityService : AccessibilityService(),
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
                 setContent {
                     val overlayState by AndeeRuntime.orchestrator.screenOverlayState.collectAsStateWithLifecycle()
+                    val isLiveMiniVisorRunning by AndeeRuntime.isLiveMiniVisorRunning.collectAsStateWithLifecycle()
                     val settings by AndeeRuntime.settingsState.collectAsStateWithLifecycle()
                     val mood by AndeeRuntime.orchestrator.currentMood.collectAsStateWithLifecycle()
                     val isListening by AndeeRuntime.voiceEngine.isListening.collectAsStateWithLifecycle()
@@ -730,29 +733,36 @@ class AndeeAccessibilityService : AccessibilityService(),
                     val partialTranscript by AndeeRuntime.voiceEngine.partialTranscript.collectAsStateWithLifecycle()
                     val bluetoothMic by AndeeRuntime.voiceEngine.bluetoothMicStatus.collectAsStateWithLifecycle()
 
-                    AndeeTheme(darkTheme = true) {
-                        ScreenControlOverlayCard(
-                            overlayState = overlayState,
-                            character = settings.character,
-                            mood = mood,
-                            isListening = isListening,
-                            isSpeaking = isSpeaking,
-                            voiceRms = voiceRms,
-                            partialTranscript = partialTranscript,
-                            bluetoothMicStatus = bluetoothMic,
-                            onStopControl = { AndeeRuntime.orchestrator.stopCurrentExecution() },
-                            onConfirm = { AndeeRuntime.orchestrator.resolveOverlayConfirmation(OverlayDecision.Confirmed) },
-                            onCancel = { AndeeRuntime.orchestrator.finishTaskConfirmation(announce = false) },
-                            onVoiceFollowUp = { AndeeRuntime.orchestrator.triggerOverlayVoiceFollowUp() },
-                            onSubmitFollowUpText = { text ->
-                                AndeeRuntime.orchestrator.resolveOverlayConfirmation(
-                                    OverlayDecision.FollowUpInstruction(text)
-                                )
-                            },
-                            onRequestFocusForInput = { needsKeyboard ->
-                                setHudOverlayFocusable(needsKeyboard)
-                            }
-                        )
+                    // When the shrunk Live Mini Visor is already guiding/stopping on screen,
+                    // avoid duplicating a second Controlling visor card on top.
+                    val shouldHideDuplicateControllingCard = isLiveMiniVisorRunning &&
+                        overlayState is ScreenControlOverlayState.Controlling
+
+                    if (!shouldHideDuplicateControllingCard) {
+                        AndeeTheme(darkTheme = true) {
+                            ScreenControlOverlayCard(
+                                overlayState = overlayState,
+                                character = settings.character,
+                                mood = mood,
+                                isListening = isListening,
+                                isSpeaking = isSpeaking,
+                                voiceRms = voiceRms,
+                                partialTranscript = partialTranscript,
+                                bluetoothMicStatus = bluetoothMic,
+                                onStopControl = { AndeeRuntime.orchestrator.stopCurrentExecution() },
+                                onConfirm = { AndeeRuntime.orchestrator.resolveOverlayConfirmation(OverlayDecision.Confirmed) },
+                                onCancel = { AndeeRuntime.orchestrator.finishTaskConfirmation(announce = false) },
+                                onVoiceFollowUp = { AndeeRuntime.orchestrator.triggerOverlayVoiceFollowUp() },
+                                onSubmitFollowUpText = { text ->
+                                    AndeeRuntime.orchestrator.resolveOverlayConfirmation(
+                                        OverlayDecision.FollowUpInstruction(text)
+                                    )
+                                },
+                                onRequestFocusForInput = { needsKeyboard ->
+                                    setHudOverlayFocusable(needsKeyboard)
+                                }
+                            )
+                        }
                     }
                 }
             }

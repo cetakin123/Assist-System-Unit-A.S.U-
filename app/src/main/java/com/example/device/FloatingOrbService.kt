@@ -55,8 +55,6 @@ import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Save
@@ -72,10 +70,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -129,7 +125,6 @@ import com.example.MainActivity
 import com.example.R
 import com.example.core.AndeeRuntime
 import com.example.core.FloatingOrbMenuLayout
-import com.example.core.GeminiLiveConnectionState
 import com.example.core.OrbMood
 import com.example.core.ScreenControlOverlayState
 import com.example.core.SkillLearningState
@@ -140,6 +135,7 @@ import com.example.ui.theme.AndeeTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -190,8 +186,16 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
         val temporarilyHiddenForBanking: kotlinx.coroutines.flow.StateFlow<Boolean> =
             _temporarilyHiddenForBanking.asStateFlow()
 
+        private val _temporarilyHiddenForLiveMode = MutableStateFlow(false)
+        val temporarilyHiddenForLiveMode: kotlinx.coroutines.flow.StateFlow<Boolean> =
+            _temporarilyHiddenForLiveMode.asStateFlow()
+
         fun setTemporarilyHiddenForSensitiveApp(hidden: Boolean) {
             _temporarilyHiddenForBanking.value = hidden
+        }
+
+        fun setTemporarilyHiddenForLiveMode(hidden: Boolean) {
+            _temporarilyHiddenForLiveMode.value = hidden
         }
 
         fun canScheduleBackgroundFgsRestart(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
@@ -244,30 +248,14 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
             sleepModeEnabled: Boolean,
             canDrawOverlays: Boolean,
             isOrbAlreadyRunning: Boolean,
-            dismissedWhileHidden: Boolean
+            dismissedWhileHidden: Boolean,
+            isLiveModeActive: Boolean = false
         ): Boolean = autoShowOrbWhenAppHidden &&
             !sleepModeEnabled &&
             canDrawOverlays &&
             !isOrbAlreadyRunning &&
-            !dismissedWhileHidden
-
-        fun shouldShowMiniVisorForLiveControl(
-            isLiveActive: Boolean,
-            sleepModeEnabled: Boolean,
-            canDrawOverlays: Boolean,
-            isOrbAlreadyRunning: Boolean,
-            isSensitivePaused: Boolean
-        ): Boolean = isLiveActive &&
-            !sleepModeEnabled &&
-            canDrawOverlays &&
-            !isOrbAlreadyRunning &&
-            !isSensitivePaused
-
-        fun isLiveStateActive(state: GeminiLiveConnectionState): Boolean =
-            state == GeminiLiveConnectionState.CONNECTING ||
-                state == GeminiLiveConnectionState.LIVE_LISTENING ||
-                state == GeminiLiveConnectionState.THINKING_TOOL ||
-                state == GeminiLiveConnectionState.LIVE_SPEAKING
+            !dismissedWhileHidden &&
+            !isLiveModeActive
 
         private fun canDrawOverlaysSafe(context: Context): Boolean =
             runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
@@ -330,41 +318,11 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
                     sleepModeEnabled = settings.sleepModeEnabled,
                     canDrawOverlays = canDrawOverlaysSafe(appCtx),
                     isOrbAlreadyRunning = AndeeRuntime.isFloatingOrbRunning.value,
-                    dismissedWhileHidden = isDismissedWhileHidden(appCtx)
+                    dismissedWhileHidden = isDismissedWhileHidden(appCtx),
+                    isLiveModeActive = _temporarilyHiddenForLiveMode.value || AndeeRuntime.isLiveModeActive()
                 )
                 if (shouldShow) {
                     start(appCtx)
-                }
-            }
-        }
-
-        fun showForLiveControl(context: Context) {
-            runCatching {
-                val appCtx = context.applicationContext ?: context
-                AndeeRuntime.ensureInitialized(appCtx)
-                val settings = AndeeRuntime.settingsState.value
-                val isSensitive = _temporarilyHiddenForBanking.value ||
-                    SensitiveAppGuard.isProtectionCurrentlyActive(settings)
-                val shouldShow = shouldShowMiniVisorForLiveControl(
-                    isLiveActive = true,
-                    sleepModeEnabled = settings.sleepModeEnabled,
-                    canDrawOverlays = canDrawOverlaysSafe(appCtx),
-                    isOrbAlreadyRunning = AndeeRuntime.isFloatingOrbRunning.value,
-                    isSensitivePaused = isSensitive
-                )
-                if (shouldShow) {
-                    start(appCtx)
-                }
-            }
-        }
-
-        fun ensureShownForLiveIfActive(context: Context) {
-            runCatching {
-                val appCtx = context.applicationContext ?: context
-                AndeeRuntime.ensureInitialized(appCtx)
-                val liveState = AndeeRuntime.geminiLiveEngine.uiState.value.connectionState
-                if (isLiveStateActive(liveState)) {
-                    showForLiveControl(appCtx)
                 }
             }
         }
@@ -657,7 +615,10 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
                 lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
             }
         }
-        if (!_temporarilyHiddenForBanking.value) {
+        val isCurrentlyHidden = _temporarilyHiddenForBanking.value ||
+            _temporarilyHiddenForLiveMode.value ||
+            AndeeRuntime.isLiveModeActive()
+        if (!isCurrentlyHidden) {
             val overlayAttached = attachOverlay()
             if (!overlayAttached) {
                 explicitStopRequested = true
@@ -675,8 +636,21 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
     private fun startBankingSafetyObserver() {
         bankingObserverJob?.cancel()
         bankingObserverJob = serviceScope.launch {
-            _temporarilyHiddenForBanking.collect { hidden ->
+            combine(
+                _temporarilyHiddenForBanking,
+                _temporarilyHiddenForLiveMode,
+                AndeeRuntime.geminiLiveEngine.uiState,
+                AndeeRuntime.isLiveFaceFullscreenVisible,
+                AndeeRuntime.isLiveMiniVisorRunning
+            ) { bankingHidden, liveHiddenFlag, liveUi, liveFullscreen, liveMiniRunning ->
+                bankingHidden ||
+                    liveHiddenFlag ||
+                    liveFullscreen ||
+                    liveMiniRunning ||
+                    LiveMiniVisorService.isLiveStateActive(liveUi.connectionState)
+            }.collect { hidden ->
                 if (hidden) {
+                    _collapseRevision.value = _collapseRevision.value + 1
                     detachOverlayOnly()
                 } else if (!explicitStopRequested && canDrawOverlaysSafe(this@FloatingOrbService)) {
                     attachOverlay()
@@ -717,7 +691,10 @@ class FloatingOrbService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
         }
         setOrbPreferredAlive(applicationContext, true)
         runCatching { AndeeRuntime.ensureInitialized(applicationContext) }
-        if (!_temporarilyHiddenForBanking.value && overlayView == null && !attachOverlay()) {
+        val isHidden = _temporarilyHiddenForBanking.value ||
+            _temporarilyHiddenForLiveMode.value ||
+            AndeeRuntime.isLiveModeActive()
+        if (!isHidden && overlayView == null && !attachOverlay()) {
             explicitStopRequested = true
             setOrbPreferredAlive(applicationContext, false)
             AndeeRuntime.setFloatingOrbRunning(false)
@@ -1057,37 +1034,14 @@ private fun FloatingOrbOverlayContent(
     val voiceRms by AndeeRuntime.voiceEngine.voiceRmsNormalized.collectAsStateWithLifecycle()
     val systemRingerProfile by AndeeRuntime.voiceEngine.systemRingerProfile.collectAsStateWithLifecycle()
     val partialTranscript by AndeeRuntime.voiceEngine.partialTranscript.collectAsStateWithLifecycle()
-    val liveState by AndeeRuntime.geminiLiveEngine.uiState.collectAsStateWithLifecycle()
     val overlayState by AndeeRuntime.orchestrator.screenOverlayState.collectAsStateWithLifecycle()
 
-    val isLiveSessionActive = FloatingOrbService.isLiveStateActive(liveState.connectionState)
-    val isLiveSpeaking = isLiveSessionActive && liveState.connectionState == GeminiLiveConnectionState.LIVE_SPEAKING
-    val isLiveListening = isLiveSessionActive &&
-        liveState.connectionState == GeminiLiveConnectionState.LIVE_LISTENING &&
-        !liveState.isMuted
-    val isLiveThinking = isLiveSessionActive && (
-        liveState.connectionState == GeminiLiveConnectionState.CONNECTING ||
-            liveState.connectionState == GeminiLiveConnectionState.THINKING_TOOL
-        )
     val isScreenControlling = overlayState is ScreenControlOverlayState.Controlling
-
-    val effectiveIsListening = isLiveListening || isListening
-    val effectiveIsSpeaking = isLiveSpeaking || isSpeaking
-    val effectiveVoiceRms = when {
-        isLiveSpeaking -> liveState.speakerRms
-        isLiveListening -> liveState.micRms
-        else -> voiceRms
-    }
-
     val silentState = SettingsRepository.evaluateEffectiveSilentState(settings, systemRingerProfile)
     val orbMood = when {
         settings.sleepModeEnabled -> OrbMood.SLEEPY
         learningState.isRecording -> OrbMood.FOCUSED
         learningState.isSaving -> OrbMood.THINKING
-        isLiveSessionActive && liveState.connectionState == GeminiLiveConnectionState.ERROR -> OrbMood.ERROR
-        isLiveSpeaking -> OrbMood.SPEAKING
-        isLiveThinking -> OrbMood.THINKING
-        isLiveListening -> OrbMood.LISTENING
         isScreenControlling -> OrbMood.EXECUTING
         else -> mood
     }
@@ -1333,7 +1287,6 @@ private fun FloatingOrbOverlayContent(
     val showStatusPill = (!expanded && (
         learningState.isRecording ||
             learningState.isSaving ||
-            isLiveSessionActive ||
             isScreenControlling ||
             settings.sleepModeEnabled ||
             isRunning ||
@@ -1341,7 +1294,7 @@ private fun FloatingOrbOverlayContent(
             isSpeaking ||
             silentState.isEffectiveSilent ||
             mood != OrbMood.IDLE
-        )) || (expanded && (learningState.isRecording || isLiveSessionActive))
+        )) || (expanded && learningState.isRecording)
 
     val visorWidthDp = (FloatingOrbService.VISOR_BASE_WIDTH_DP * settings.orbScale).dp
     val visorHeightDp = (FloatingOrbService.VISOR_BASE_HEIGHT_DP * settings.orbScale).dp
@@ -1356,21 +1309,10 @@ private fun FloatingOrbOverlayContent(
     val verticalGapPx = with(density) { 4.dp.toPx() }
     val edgePaddingPx = with(density) { 10.dp.toPx() }
     val glowPadPx = with(density) { if (expanded) 16.dp.roundToPx() else 8.dp.roundToPx() }
-    val showLiveGuidePill = isLiveSessionActive && !learningState.isRecording
-    val pillMaxWidthDp = when {
-        learningState.isRecording -> 256.dp
-        showLiveGuidePill -> 268.dp
-        else -> 218.dp
-    }
+    val pillMaxWidthDp = if (learningState.isRecording) 256.dp else 218.dp
     val pillWidthPx = with(density) { pillMaxWidthDp.roundToPx() }
-    val pillHeightPx = with(density) {
-        when {
-            learningState.isRecording -> 68.dp.roundToPx()
-            showLiveGuidePill -> 108.dp.roundToPx()
-            else -> 64.dp.roundToPx()
-        }
-    }
-    val pillGapPx = with(density) { if (learningState.isRecording || showLiveGuidePill) 8.dp.roundToPx() else 5.dp.roundToPx() }
+    val pillHeightPx = with(density) { if (learningState.isRecording) 68.dp.roundToPx() else 64.dp.roundToPx() }
+    val pillGapPx = with(density) { if (learningState.isRecording) 8.dp.roundToPx() else 5.dp.roundToPx() }
 
     val placement = remember(
         menuItems.size,
@@ -1469,9 +1411,8 @@ private fun FloatingOrbOverlayContent(
 
     val latestCenter by rememberUpdatedState(orbCenter)
     val latestIsRunning by rememberUpdatedState(isRunning)
-    val latestIsListening by rememberUpdatedState(effectiveIsListening)
-    val latestIsSpeaking by rememberUpdatedState(effectiveIsSpeaking)
-    val latestIsLiveActive by rememberUpdatedState(isLiveSessionActive)
+    val latestIsListening by rememberUpdatedState(isListening)
+    val latestIsSpeaking by rememberUpdatedState(isSpeaking)
     val latestIsScreenControlling by rememberUpdatedState(isScreenControlling)
     val latestIsRecording by rememberUpdatedState(learningState.isRecording)
     var orbTopLeftInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -1485,7 +1426,6 @@ private fun FloatingOrbOverlayContent(
 
     val accentColor = when {
         learningState.isRecording -> Color(0xFF34D399)
-        isLiveSessionActive -> Color(0xFF00E5FF)
         settings.sleepModeEnabled -> Color(0xFF818CF8)
         else -> settings.character.primaryColor
     }
@@ -1634,83 +1574,42 @@ private fun FloatingOrbOverlayContent(
                     .width(pillMaxWidthDp),
                 contentAlignment = Alignment.Center
             ) {
-                when {
-                    learningState.isRecording -> {
-                        ModeBelajarStatusPill(
-                            learningState = learningState,
-                            onSave = {
-                                expanded = false
-                                AndeeRuntime.orchestrator.toggleFloatingLearningMode(onPermissionMissing = onOpenMainApp)
-                            },
-                            onCancel = {
-                                expanded = false
-                                AndeeRuntime.orchestrator.cancelFloatingLearningMode()
-                            }
-                        )
-                    }
-                    showLiveGuidePill -> {
-                        val guideText = when {
-                            overlayState is ScreenControlOverlayState.Controlling -> {
-                                val c = overlayState as ScreenControlOverlayState.Controlling
-                                "${c.currentAction} (${c.step}/${c.maxSteps})"
-                            }
-                            !liveState.activeToolLabel.isNullOrBlank() ->
-                                "Menjalankan ${liveState.activeToolLabel}..."
-                            isLiveSpeaking && liveState.assistantTranscript.isNotBlank() ->
-                                liveState.assistantTranscript.takeLast(82)
-                            isLiveListening && liveState.userTranscript.isNotBlank() ->
-                                "\"${liveState.userTranscript.takeLast(64)}\""
-                            liveState.assistantTranscript.isNotBlank() ->
-                                liveState.assistantTranscript.takeLast(82)
-                            liveState.statusMessage.isNotBlank() -> liveState.statusMessage
-                            else -> "A.S.U Live memandu..."
+                if (learningState.isRecording) {
+                    ModeBelajarStatusPill(
+                        learningState = learningState,
+                        onSave = {
+                            expanded = false
+                            AndeeRuntime.orchestrator.toggleFloatingLearningMode(onPermissionMissing = onOpenMainApp)
+                        },
+                        onCancel = {
+                            expanded = false
+                            AndeeRuntime.orchestrator.cancelFloatingLearningMode()
                         }
-                        MiniVisorLiveGuidePill(
-                            statusText = guideText,
-                            isSpeaking = isLiveSpeaking,
-                            isListening = isLiveListening,
-                            isMuted = liveState.isMuted,
-                            isControllingScreen = isScreenControlling || isRunning,
-                            accentColor = accentColor,
-                            onToggleMute = { AndeeRuntime.geminiLiveEngine.toggleMute() },
-                            onStopOrEnd = {
-                                if (isScreenControlling || isRunning) {
-                                    AndeeRuntime.orchestrator.stopCurrentExecution()
-                                } else {
-                                    AndeeRuntime.geminiLiveEngine.stopSession()
-                                }
-                            },
-                            onReturnToLive = {
-                                expanded = false
-                                onOpenLiveMode()
-                            }
-                        )
-                    }
-                    else -> {
-                        val label = when {
-                            learningState.isSaving -> "Menyimpan Skill..."
-                            settings.sleepModeEnabled -> "Zzz... Mode Tidur"
-                            overlayState is ScreenControlOverlayState.Controlling -> {
-                                val c = overlayState as ScreenControlOverlayState.Controlling
-                                "${c.currentAction} (${c.step}/${c.maxSteps})"
-                            }
-                            partialTranscript.isNotBlank() -> "\"${partialTranscript.take(40)}\""
-                            effectiveIsListening -> "Mendengarkan..."
-                            effectiveIsSpeaking -> "Sedang berbicara..."
-                            isRunning -> statusBanner.ifBlank { orbMood.label }
-                            silentState.isSilentBySystemProfile -> "Mode Senyap (HP)"
-                            silentState.isEffectiveSilent -> "Mode Senyap"
-                            statusBanner.isNotBlank() && statusBanner != "Siap membantu" -> statusBanner
-                            else -> orbMood.label
+                    )
+                } else {
+                    val label = when {
+                        learningState.isSaving -> "Menyimpan Skill..."
+                        settings.sleepModeEnabled -> "Zzz... Mode Tidur"
+                        overlayState is ScreenControlOverlayState.Controlling -> {
+                            val c = overlayState as ScreenControlOverlayState.Controlling
+                            "${c.currentAction} (${c.step}/${c.maxSteps})"
                         }
-                        val isActiveThinking = isRunning || effectiveIsListening || effectiveIsSpeaking || learningState.isSaving
-                        OrbThinkingBubble(
-                            text = label,
-                            accentColor = accentColor,
-                            isThinkingOrActive = isActiveThinking,
-                            placedAbove = pillPlacedAbove
-                        )
+                        partialTranscript.isNotBlank() -> "\"${partialTranscript.take(40)}\""
+                        isListening -> "Mendengarkan..."
+                        isSpeaking -> "Sedang berbicara..."
+                        isRunning -> statusBanner.ifBlank { orbMood.label }
+                        silentState.isSilentBySystemProfile -> "Mode Senyap (HP)"
+                        silentState.isEffectiveSilent -> "Mode Senyap"
+                        statusBanner.isNotBlank() && statusBanner != "Siap membantu" -> statusBanner
+                        else -> orbMood.label
                     }
+                    val isActiveThinking = isRunning || isListening || isSpeaking || learningState.isSaving
+                    OrbThinkingBubble(
+                        text = label,
+                        accentColor = accentColor,
+                        isThinkingOrActive = isActiveThinking,
+                        placedAbove = pillPlacedAbove
+                    )
                 }
             }
         }
@@ -1746,9 +1645,6 @@ private fun FloatingOrbOverlayContent(
                                             AndeeRuntime.orchestrator.toggleFloatingLearningMode(
                                                 onPermissionMissing = onOpenMainApp
                                             )
-                                        }
-                                        latestIsLiveActive -> {
-                                            expanded = !expanded
                                         }
                                         latestIsScreenControlling || latestIsRunning || latestIsListening || latestIsSpeaking -> {
                                             AndeeRuntime.orchestrator.stopCurrentExecution()
@@ -1787,16 +1683,16 @@ private fun FloatingOrbOverlayContent(
             MiniVisorAvatar(
                 character = settings.character,
                 mood = orbMood,
-                isListening = effectiveIsListening,
-                isSpeaking = effectiveIsSpeaking,
-                voiceRms = effectiveVoiceRms,
+                isListening = isListening,
+                isSpeaking = isSpeaking,
+                voiceRms = voiceRms,
                 width = visorWidthDp,
                 height = visorHeightDp,
                 paletteMode = LiveEyePaletteMode.SIGNATURE_VISOR,
-                isLiveActive = isLiveSessionActive || isScreenControlling,
+                isLiveActive = isScreenControlling,
                 isRecording = learningState.isRecording,
-                autoGazeEnabled = expanded || isLiveSessionActive || isScreenControlling ||
-                    learningState.isRecording || effectiveIsSpeaking || effectiveIsListening
+                autoGazeEnabled = expanded || isScreenControlling ||
+                    learningState.isRecording || isSpeaking || isListening
             )
 
             if (learningState.isRecording) {
@@ -1811,119 +1707,7 @@ private fun FloatingOrbOverlayContent(
     }
 }
 
-@Composable
-private fun MiniVisorLiveGuidePill(
-    statusText: String,
-    isSpeaking: Boolean,
-    isListening: Boolean,
-    isMuted: Boolean,
-    isControllingScreen: Boolean,
-    accentColor: Color,
-    onToggleMute: () -> Unit,
-    onStopOrEnd: () -> Unit,
-    onReturnToLive: () -> Unit
-) {
-    val badgeLabel = when {
-        isControllingScreen -> "KONTROL LIVE"
-        isSpeaking -> "BERBICARA"
-        isMuted -> "MIC MATI"
-        isListening -> "MENDENGARKAN"
-        else -> "LIVE AKTIF"
-    }
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xF2091122),
-        border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.72f)),
-        shadowElevation = 8.dp,
-        tonalElevation = 8.dp,
-        modifier = Modifier
-            .widthIn(max = 264.dp)
-            .testTag("mini_visor_live_guide_pill")
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .background(
-                            if (isMuted) Color(0xFFFB7185) else if (isListening) Color(0xFF34D399) else accentColor,
-                            CircleShape
-                        )
-                )
-                Text(
-                    text = badgeLabel,
-                    color = accentColor,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp
-                )
-            }
-            Text(
-                text = statusText,
-                color = Color.White,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onToggleMute,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(48.dp)
-                        .testTag("btn_visor_live_mute")
-                ) {
-                    Icon(
-                        imageVector = if (isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                        contentDescription = if (isMuted) "Aktifkan mikrofon Live" else "Bisukan mikrofon Live",
-                        tint = if (isMuted) Color(0xFFFB7185) else Color(0xFF34D399),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onStopOrEnd,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(48.dp)
-                        .testTag("btn_visor_live_stop")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Stop,
-                        contentDescription = if (isControllingScreen) "Hentikan kontrol layar" else "Akhiri sesi Live",
-                        tint = Color(0xFFF43F5E),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onReturnToLive,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(48.dp)
-                        .testTag("btn_visor_open_live_full")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.OpenInFull,
-                        contentDescription = "Kembali ke tampilan Live penuh",
-                        tint = Color(0xFF00E5FF),
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-        }
-    }
-}
+
 
 @Composable
 private fun ModeBelajarOrbBadge(

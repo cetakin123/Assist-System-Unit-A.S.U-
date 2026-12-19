@@ -68,6 +68,12 @@ object AndeeRuntime {
     private val _isFloatingOrbRunning = MutableStateFlow(false)
     val isFloatingOrbRunning: StateFlow<Boolean> = _isFloatingOrbRunning.asStateFlow()
 
+    private val _isLiveMiniVisorRunning = MutableStateFlow(false)
+    val isLiveMiniVisorRunning: StateFlow<Boolean> = _isLiveMiniVisorRunning.asStateFlow()
+
+    private val _isLiveFaceFullscreenVisible = MutableStateFlow(false)
+    val isLiveFaceFullscreenVisible: StateFlow<Boolean> = _isLiveFaceFullscreenVisible.asStateFlow()
+
     private val _isMainUiForeground = MutableStateFlow(false)
     val isMainUiForeground: StateFlow<Boolean> = _isMainUiForeground.asStateFlow()
 
@@ -77,6 +83,25 @@ object AndeeRuntime {
 
     fun setFloatingOrbRunning(running: Boolean) {
         _isFloatingOrbRunning.value = running
+    }
+
+    fun setLiveMiniVisorRunning(running: Boolean) {
+        _isLiveMiniVisorRunning.value = running
+    }
+
+    fun setLiveFaceFullscreenVisible(visible: Boolean) {
+        _isLiveFaceFullscreenVisible.value = visible
+    }
+
+    fun isLiveModeActive(): Boolean {
+        val liveConn = if (initialized) {
+            geminiLiveEngine.uiState.value.connectionState
+        } else {
+            GeminiLiveConnectionState.DISCONNECTED
+        }
+        return _isLiveFaceFullscreenVisible.value ||
+            _isLiveMiniVisorRunning.value ||
+            com.example.device.LiveMiniVisorService.isLiveStateActive(liveConn)
     }
 
     fun setMainUiForeground(inForeground: Boolean) {
@@ -212,7 +237,7 @@ object AndeeRuntime {
                     handleHeadsetModeToolAction(action, activeSensing)
                 },
                 onLiveDeviceControlStarted = {
-                    com.example.device.FloatingOrbService.showForLiveControl(appCtx)
+                    com.example.device.LiveMiniVisorService.showForLiveControl(appCtx)
                 }
             )
             headsetAndButtonManager = HeadsetAndButtonManager(
