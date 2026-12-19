@@ -137,6 +137,30 @@ class FirstSetupAndAuthUiTest {
         }
         assertEquals(AuthUiState.Idle, authManager.authState.value)
     }
+
+    @Test
+    fun `credential manager internal cancellation error triggers classic fallback`() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val authManager = com.example.data.GoogleAuthManager(ctx)
+        org.junit.Assert.assertFalse(
+            authManager.shouldFallbackToClassicAfterCredManCancel(
+                errorMessage = "activity is cancelled by the user.",
+                hasLegacyLauncher = true
+            )
+        )
+        assertTrue(
+            authManager.shouldFallbackToClassicAfterCredManCancel(
+                errorMessage = "Caller has been temporarily blocked due to too many canceled sign-in prompts.",
+                hasLegacyLauncher = true
+            )
+        )
+        org.junit.Assert.assertFalse(
+            authManager.shouldFallbackToClassicAfterCredManCancel(
+                errorMessage = "Caller has been temporarily blocked.",
+                hasLegacyLauncher = false
+            )
+        )
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)

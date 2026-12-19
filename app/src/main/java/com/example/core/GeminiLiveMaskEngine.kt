@@ -148,7 +148,8 @@ class GeminiLiveMaskEngine(
     },
     private val onHeadsetModeCommand: (action: String, activeSensing: Boolean?) -> String = { _, _ ->
         "Mode headset diperbarui."
-    }
+    },
+    private val onLiveDeviceControlStarted: () -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(
@@ -996,6 +997,21 @@ class GeminiLiveMaskEngine(
 
         fun strArg(key: String): String =
             args[key]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+
+        val shouldShowMiniVisor = when (call.name) {
+            "open_app",
+            "play_youtube",
+            "browser_search",
+            "system_control",
+            "notification_action",
+            "run_skill",
+            "playstore_install",
+            "delegate_to_orb" -> true
+            else -> false
+        }
+        if (shouldShowMiniVisor) {
+            runCatching { onLiveDeviceControlStarted() }
+        }
 
         return when (call.name) {
             "open_app" -> {

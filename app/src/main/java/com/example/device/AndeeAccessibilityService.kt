@@ -51,8 +51,11 @@ import com.example.core.OverlayDecision
 import com.example.core.ScreenAdDetector
 import com.example.core.ScreenControlOverlayState
 import com.example.core.ScreenScanAnalyzer
+import com.example.core.ScreenTouchActionType
+import com.example.core.ScreenTouchIndicator
 import com.example.core.TurnTrigger
 import com.example.ui.components.ScreenControlBorderView
+import com.example.ui.components.ScreenControlCursorOverlayView
 import com.example.ui.components.ScreenControlOverlayCard
 import com.example.ui.theme.AndeeTheme
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -135,9 +138,11 @@ class AndeeAccessibilityService : AccessibilityService(),
 
     private var windowManager: WindowManager? = null
     private var borderOverlayView: ScreenControlBorderView? = null
+    private var cursorOverlayView: ScreenControlCursorOverlayView? = null
     private var hudOverlayView: ComposeView? = null
     private var hudLayoutParams: WindowManager.LayoutParams? = null
     private var overlayObserverJob: Job? = null
+    private var touchIndicatorObserverJob: Job? = null
 
     private val volumeUpPressTimestamps = ArrayDeque<Long>()
     private var isVolumeUpPressed = false
@@ -559,6 +564,7 @@ class AndeeAccessibilityService : AccessibilityService(),
 
     override fun onUnbind(intent: Intent?): Boolean {
         overlayObserverJob?.cancel()
+        touchIndicatorObserverJob?.cancel()
         detachScreenControlOverlays()
         destroySpeechRecognizerOnMain()
         instance = null
@@ -568,6 +574,7 @@ class AndeeAccessibilityService : AccessibilityService(),
 
     override fun onDestroy() {
         overlayObserverJob?.cancel()
+        touchIndicatorObserverJob?.cancel()
         detachScreenControlOverlays()
         serviceScope.cancel()
         if (lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
@@ -602,11 +609,22 @@ class AndeeAccessibilityService : AccessibilityService(),
                 updateServiceFlagsForSafety(isSafePaused, settings.volumeShortcutEnabled)
                 if (isSafePaused || !settings.screenControlOverlayEnabled || overlayState is ScreenControlOverlayState.Hidden) {
                     detachScreenControlOverlays()
+                    if (isSafePaused || overlayState is ScreenControlOverlayState.Hidden) {
+                        AndeeRuntime.clearScreenTouchIndicator()
+                    }
                 } else {
                     attachOrUpdateScreenControlOverlays(
                         showBorder = overlayState is ScreenControlOverlayState.Controlling,
                         accentColor = settings.character.primaryColor
                     )
+                }
+            }
+        }
+        touchIndicatorObserverJob?.cancel()
+        touchIndicatorObserverJob = serviceScope.launch {
+            AndeeRuntime.screenTouchIndicator.collect { indicator ->
+                if (indicator != null) {
+                    cursorOverlayView?.showTouchEvent(indicator)
                 }
             }
         }
@@ -647,10 +665,39 @@ class AndeeAccessibilityService : AccessibilityService(),
             } else {
                 borderOverlayView?.setAccentColor(accentColor)
             }
+
+            if (cursorOverlayView == null) {
+                val cursorView = ScreenControlCursorOverlayView(this).apply {
+                    setAccentColor(accentColor)
+                }
+                val cursorParams = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    overlayWindowType,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT
+                )
+                runCatching {
+                    wm.addView(cursorView, cursorParams)
+                    cursorOverlayView = cursorView
+                }
+                AndeeRuntime.screenTouchIndicator.value?.let { pending ->
+                    cursorOverlayView?.showTouchEvent(pending)
+                }
+            } else {
+                cursorOverlayView?.setAccentColor(accentColor)
+            }
         } else {
             borderOverlayView?.let {
                 runCatching { wm.removeView(it) }
                 borderOverlayView = null
+            }
+            cursorOverlayView?.let {
+                runCatching { wm.removeView(it) }
+                cursorOverlayView = null
             }
         }
 
@@ -733,6 +780,10 @@ class AndeeAccessibilityService : AccessibilityService(),
         borderOverlayView?.let {
             runCatching { wm.removeView(it) }
             borderOverlayView = null
+        }
+        cursorOverlayView?.let {
+            runCatching { wm.removeView(it) }
+            cursorOverlayView = null
         }
         hudOverlayView?.let {
             runCatching { wm.removeView(it) }
@@ -1342,8 +1393,16 @@ class AndeeAccessibilityService : AccessibilityService(),
         }
     }
 
-    suspend fun tapAt(x: Float, y: Float): Boolean =
-        tapAtMainDisplay(x, y)
+    suspend fun tapAt(x: Float, y: Float, indicatorLabel: String = "Ketuk layar"): Boolean {
+        AndeeRuntime.emitScreenTouchIndicator(
+            type = ScreenTouchActionType.TAP,
+            startX = x,
+            startY = y,
+            label = indicatorLabel,
+            durationMs = 360L
+        )
+        return tapAtMainDisplay(x, y)
+    }
 
     private suspend fun tapAtMainDisplay(x: Float, y: Float): Boolean = suspendCancellableCoroutine { cont ->
         val path = Path().apply { moveTo(x, y) }
@@ -1367,24 +1426,56 @@ class AndeeAccessibilityService : AccessibilityService(),
     }
 
     suspend fun tapNode(query: String): Boolean {
-        val target = findMatchingNodeAcrossWindows(query.trim()) ?: return false
+        val cleanQuery = query.trim()
+        val target = findMatchingNodeAcrossWindows(cleanQuery) ?: return false
+
+        val rect = Rect()
+        target.getBoundsInScreen(rect)
+        val hasBounds = rect.width() > 0 && rect.height() > 0
+        val label = if (cleanQuery.isNotBlank()) "Ketuk: ${cleanQuery.take(20)}" else "Ketuk tombol"
 
         var clickable: AccessibilityNodeInfo? = target
         while (clickable != null && !clickable.isClickable) {
             clickable = clickable.parent
         }
-        if (clickable != null && clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            return true
+        if (clickable != null) {
+            val clickRect = Rect()
+            clickable.getBoundsInScreen(clickRect)
+            val cx = if (clickRect.width() > 0) clickRect.centerX().toFloat() else rect.centerX().toFloat()
+            val cy = if (clickRect.height() > 0) clickRect.centerY().toFloat() else rect.centerY().toFloat()
+            if (hasBounds || (clickRect.width() > 0 && clickRect.height() > 0)) {
+                AndeeRuntime.emitScreenTouchIndicator(
+                    type = ScreenTouchActionType.TAP,
+                    startX = cx,
+                    startY = cy,
+                    label = label,
+                    durationMs = 360L
+                )
+            }
+            if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                return true
+            }
         }
 
-        val rect = Rect()
-        target.getBoundsInScreen(rect)
-        if (rect.width() <= 0 || rect.height() <= 0) return false
-        return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+        if (!hasBounds) return false
+        return tapAt(rect.centerX().toFloat(), rect.centerY().toFloat(), indicatorLabel = label)
     }
 
-    suspend fun longPressAt(x: Float, y: Float, durationMs: Long = 650L): Boolean =
-        longPressAtMainDisplay(x, y, durationMs)
+    suspend fun longPressAt(
+        x: Float,
+        y: Float,
+        durationMs: Long = 650L,
+        indicatorLabel: String = "Tahan layar"
+    ): Boolean {
+        AndeeRuntime.emitScreenTouchIndicator(
+            type = ScreenTouchActionType.LONG_PRESS,
+            startX = x,
+            startY = y,
+            label = indicatorLabel,
+            durationMs = durationMs.coerceIn(450L, 1500L)
+        )
+        return longPressAtMainDisplay(x, y, durationMs)
+    }
 
     private suspend fun longPressAtMainDisplay(x: Float, y: Float, durationMs: Long): Boolean =
         suspendCancellableCoroutine { cont ->
@@ -1409,20 +1500,34 @@ class AndeeAccessibilityService : AccessibilityService(),
         }
 
     suspend fun longPressNode(query: String): Boolean {
-        val target = findMatchingNodeAcrossWindows(query.trim()) ?: return false
+        val cleanQuery = query.trim()
+        val target = findMatchingNodeAcrossWindows(cleanQuery) ?: return false
+        val rect = Rect()
+        target.getBoundsInScreen(rect)
+        val hasBounds = rect.width() > 0 && rect.height() > 0
+        val label = if (cleanQuery.isNotBlank()) "Tahan: ${cleanQuery.take(20)}" else "Tahan elemen"
 
         var longClickable: AccessibilityNodeInfo? = target
         while (longClickable != null && !longClickable.isLongClickable) {
             longClickable = longClickable.parent
         }
-        if (longClickable != null && longClickable.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
-            return true
+        if (longClickable != null) {
+            if (hasBounds) {
+                AndeeRuntime.emitScreenTouchIndicator(
+                    type = ScreenTouchActionType.LONG_PRESS,
+                    startX = rect.centerX().toFloat(),
+                    startY = rect.centerY().toFloat(),
+                    label = label,
+                    durationMs = 650L
+                )
+            }
+            if (longClickable.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
+                return true
+            }
         }
 
-        val rect = Rect()
-        target.getBoundsInScreen(rect)
-        if (rect.width() <= 0 || rect.height() <= 0) return false
-        return longPressAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+        if (!hasBounds) return false
+        return longPressAt(rect.centerX().toFloat(), rect.centerY().toFloat(), indicatorLabel = label)
     }
 
     suspend fun swipe(
@@ -1430,8 +1535,20 @@ class AndeeAccessibilityService : AccessibilityService(),
         startY: Float,
         endX: Float,
         endY: Float,
-        durationMs: Long = 320L
-    ): Boolean = swipeMainDisplay(startX, startY, endX, endY, durationMs)
+        durationMs: Long = 320L,
+        indicatorLabel: String = ScreenTouchIndicator.inferSwipeLabel(startX, startY, endX, endY)
+    ): Boolean {
+        AndeeRuntime.emitScreenTouchIndicator(
+            type = ScreenTouchActionType.SWIPE,
+            startX = startX,
+            startY = startY,
+            endX = endX,
+            endY = endY,
+            label = indicatorLabel,
+            durationMs = durationMs.coerceIn(180L, 2500L)
+        )
+        return swipeMainDisplay(startX, startY, endX, endY, durationMs)
+    }
 
     private suspend fun swipeMainDisplay(
         startX: Float,
@@ -1468,8 +1585,20 @@ class AndeeAccessibilityService : AccessibilityService(),
         startY: Float,
         endX: Float,
         endY: Float,
-        durationMs: Long = 650L
-    ): Boolean = dragDropMainDisplay(startX, startY, endX, endY, durationMs)
+        durationMs: Long = 650L,
+        indicatorLabel: String = "Seret & lepas"
+    ): Boolean {
+        AndeeRuntime.emitScreenTouchIndicator(
+            type = ScreenTouchActionType.DRAG,
+            startX = startX,
+            startY = startY,
+            endX = endX,
+            endY = endY,
+            label = indicatorLabel,
+            durationMs = (380L + durationMs).coerceIn(450L, 2200L)
+        )
+        return dragDropMainDisplay(startX, startY, endX, endY, durationMs)
+    }
 
     private suspend fun dragDropMainDisplay(
         startX: Float,
@@ -1566,6 +1695,18 @@ class AndeeAccessibilityService : AccessibilityService(),
 
     fun typeText(text: String, targetQuery: String?, submit: Boolean = false): Boolean {
         val targetNode = findEditableAcrossWindows(targetQuery?.trim()) ?: return false
+
+        val rect = Rect()
+        targetNode.getBoundsInScreen(rect)
+        if (rect.width() > 0 && rect.height() > 0) {
+            AndeeRuntime.emitScreenTouchIndicator(
+                type = ScreenTouchActionType.TYPE,
+                startX = rect.centerX().toFloat(),
+                startY = rect.centerY().toFloat(),
+                label = if (targetNode.isPassword) "Ketik sandi" else "Ketik teks",
+                durationMs = 750L
+            )
+        }
 
         targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -1706,7 +1847,14 @@ class AndeeAccessibilityService : AccessibilityService(),
             "right" -> listOf(w * 0.2f, cy, w * 0.8f, cy)
             else -> listOf(cx, h * 0.72f, cx, h * 0.28f)
         }
-        return swipe(startX, startY, endX, endY, durationMs = 320L)
+        return swipe(
+            startX,
+            startY,
+            endX,
+            endY,
+            durationMs = 320L,
+            indicatorLabel = ScreenTouchIndicator.formatDirectionLabel(direction)
+        )
     }
 
     fun performNavAction(action: String): Boolean {

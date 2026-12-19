@@ -224,6 +224,48 @@ sealed interface OverlayDecision {
     data object Cancelled : OverlayDecision
 }
 
+enum class ScreenTouchActionType {
+    IDLE,
+    TAP,
+    LONG_PRESS,
+    SWIPE,
+    DRAG,
+    TYPE,
+    GLOBAL_ACTION
+}
+
+data class ScreenTouchIndicator(
+    val id: Long = 0L,
+    val type: ScreenTouchActionType = ScreenTouchActionType.IDLE,
+    val startX: Float = 0f,
+    val startY: Float = 0f,
+    val endX: Float = startX,
+    val endY: Float = startY,
+    val label: String = "",
+    val durationMs: Long = 450L,
+    val timestampMs: Long = System.currentTimeMillis()
+) {
+    companion object {
+        fun formatDirectionLabel(direction: String): String = when (direction.trim().lowercase()) {
+            "down", "bawah" -> "Geser bawah"
+            "up", "atas" -> "Geser atas"
+            "left", "kiri" -> "Geser kiri"
+            "right", "kanan" -> "Geser kanan"
+            else -> "Geser layar"
+        }
+
+        fun inferSwipeLabel(startX: Float, startY: Float, endX: Float, endY: Float): String {
+            val dx = endX - startX
+            val dy = endY - startY
+            return if (kotlin.math.abs(dy) >= kotlin.math.abs(dx)) {
+                if (dy < 0f) "Geser bawah" else "Geser atas"
+            } else {
+                if (dx < 0f) "Geser kanan" else "Geser kiri"
+            }
+        }
+    }
+}
+
 enum class ButtonPressType(
     val displayName: String,
     val shortHint: String

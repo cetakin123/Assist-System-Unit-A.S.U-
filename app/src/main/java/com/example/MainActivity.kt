@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
                 AndeeRuntime.setMainUiForeground(false)
                 if (Firebase.auth.currentUser != null) {
                     FloatingOrbService.ensureAutoShownWhenAppHidden(applicationContext)
+                    FloatingOrbService.ensureShownForLiveIfActive(applicationContext)
                 }
             }
         }
@@ -144,6 +145,7 @@ class MainActivity : ComponentActivity() {
                 AndeeRuntime.setMainUiForeground(false)
                 if (Firebase.auth.currentUser != null) {
                     FloatingOrbService.ensureAutoShownWhenAppHidden(applicationContext)
+                    FloatingOrbService.ensureShownForLiveIfActive(applicationContext)
                 }
             }
         }

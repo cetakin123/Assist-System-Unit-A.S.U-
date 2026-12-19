@@ -71,12 +71,43 @@ object AndeeRuntime {
     private val _isMainUiForeground = MutableStateFlow(false)
     val isMainUiForeground: StateFlow<Boolean> = _isMainUiForeground.asStateFlow()
 
+    private val touchEventSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val _screenTouchIndicator = MutableStateFlow<ScreenTouchIndicator?>(null)
+    val screenTouchIndicator: StateFlow<ScreenTouchIndicator?> = _screenTouchIndicator.asStateFlow()
+
     fun setFloatingOrbRunning(running: Boolean) {
         _isFloatingOrbRunning.value = running
     }
 
     fun setMainUiForeground(inForeground: Boolean) {
         _isMainUiForeground.value = inForeground
+    }
+
+    fun emitScreenTouchIndicator(
+        type: ScreenTouchActionType,
+        startX: Float,
+        startY: Float,
+        endX: Float = startX,
+        endY: Float = startY,
+        label: String = "",
+        durationMs: Long = 450L
+    ) {
+        val nextId = touchEventSeq.incrementAndGet()
+        _screenTouchIndicator.value = ScreenTouchIndicator(
+            id = nextId,
+            type = type,
+            startX = startX,
+            startY = startY,
+            endX = endX,
+            endY = endY,
+            label = label.trim().take(34),
+            durationMs = durationMs.coerceIn(180L, 2600L),
+            timestampMs = System.currentTimeMillis()
+        )
+    }
+
+    fun clearScreenTouchIndicator() {
+        _screenTouchIndicator.value = null
     }
 
     fun onAccessibilityNotificationDetected(notification: DetectedNotification) {
@@ -179,6 +210,9 @@ object AndeeRuntime {
                 },
                 onHeadsetModeCommand = { action, activeSensing ->
                     handleHeadsetModeToolAction(action, activeSensing)
+                },
+                onLiveDeviceControlStarted = {
+                    com.example.device.FloatingOrbService.showForLiveControl(appCtx)
                 }
             )
             headsetAndButtonManager = HeadsetAndButtonManager(

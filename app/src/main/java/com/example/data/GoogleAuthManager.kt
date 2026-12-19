@@ -59,12 +59,31 @@ class GoogleAuthManager(private val appContext: Context) {
         runCatching { CredentialManager.create(appContext) }.getOrNull()
     }
     private val authMutex = Mutex()
+    @Volatile
+    private var credManCancellationCount: Int = 0
 
     private val _authState = MutableStateFlow<AuthUiState>(readInitialAuthState())
     val authState: StateFlow<AuthUiState> = _authState.asStateFlow()
 
     private fun shouldPreferClassicGoogleSignIn(): Boolean =
         Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2
+
+    internal fun shouldFallbackToClassicAfterCredManCancel(
+        errorMessage: String?,
+        hasLegacyLauncher: Boolean
+    ): Boolean {
+        if (!hasLegacyLauncher) return false
+        if (credManCancellationCount >= 1) return true
+        val lower = errorMessage.orEmpty().lowercase()
+        return lower.contains("16") ||
+            lower.contains("blocked") ||
+            lower.contains("temporarily") ||
+            lower.contains("failed") ||
+            lower.contains("error") ||
+            lower.contains("unavailable") ||
+            lower.contains("no credential") ||
+            lower.contains("developer")
+    }
 
     private fun readInitialAuthState(): AuthUiState {
         return runCatching {
@@ -235,7 +254,9 @@ class GoogleAuthManager(private val appContext: Context) {
         }
 
         val cm = credentialManager
-        if ((shouldPreferClassicGoogleSignIn() || cm == null) && onLaunchLegacySignInIntent != null) {
+        if ((shouldPreferClassicGoogleSignIn() || credManCancelledForceClassic() || cm == null) &&
+            onLaunchLegacySignInIntent != null
+        ) {
             return launchClassicGoogleSignIn(activity, serverClientId, onLaunchLegacySignInIntent)
         }
         if (cm == null) {
@@ -267,9 +288,29 @@ class GoogleAuthManager(private val appContext: Context) {
                     Result.failure(IllegalStateException(msg))
                 }
             } catch (e: GetCredentialCancellationException) {
-                Log.w("GoogleAuthManager", "CredentialManager cancelled: ${e.message}", e)
+                Log.w(
+                    "GoogleAuthManager",
+                    "CredentialManager cancelled (count=$credManCancellationCount): ${e.message}",
+                    e
+                )
+                if (shouldFallbackToClassicAfterCredManCancel(e.message, onLaunchLegacySignInIntent != null) &&
+                    onLaunchLegacySignInIntent != null
+                ) {
+                    credManCancellationCount = 0
+                    return@withLock launchClassicGoogleSignInLocked(
+                        activity = activity,
+                        serverClientId = serverClientId,
+                        onLaunchLegacySignInIntent = onLaunchLegacySignInIntent
+                    )
+                }
+                credManCancellationCount += 1
+                val classicHint = if (onLaunchLegacySignInIntent != null) {
+                    " Ketuk Masuk dengan Google lagi untuk otomatis beralih ke pemilih akun klasik."
+                } else {
+                    " Ketuk Masuk dengan Google untuk mencoba lagi."
+                }
                 _authState.value = AuthUiState.Error(
-                    "Pemilihan akun Google dibatalkan atau terputus. Ketuk Masuk dengan Google untuk mencoba lagi."
+                    "Pemilihan akun Google dibatalkan atau terputus dari layanan sistem.$classicHint"
                 )
                 Result.failure(e)
             } catch (e: CancellationException) {
@@ -373,11 +414,15 @@ class GoogleAuthManager(private val appContext: Context) {
         }
     }
 
+    private fun credManCancelledForceClassic(): Boolean =
+        credManCancellationCount >= 1
+
     private suspend fun signInFirebaseWithGoogleIdToken(idToken: String): FirebaseUser {
         val firebaseCredential = GoogleAuthProvider.getCredential(idToken, null)
         val authResult = Firebase.auth.signInWithCredential(firebaseCredential).awaitTask()
         val user = authResult.user
             ?: throw IllegalStateException("Akun Google berhasil dipilih, tetapi sesi Firebase kosong.")
+        credManCancellationCount = 0
         _authState.value = AuthUiState.SignedIn(user.uid, user.email, user.displayName)
         return user
     }
@@ -478,6 +523,7 @@ class GoogleAuthManager(private val appContext: Context) {
                 buildGoogleSignInClient(appContext, clientId)?.signOut()?.awaitTask()
             }
             runCatching { Firebase.auth.signOut() }
+            credManCancellationCount = 0
             _authState.value = AuthUiState.Idle
         }
     }

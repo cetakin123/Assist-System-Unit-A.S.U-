@@ -9,7 +9,7 @@
     <string name="nav_activity">Aktivitas &amp; Otak</string>
     <string name="orb_service_channel_name">A.S.U Floating Companion</string>
     <string name="orb_service_notif_title">A.S.U siap membantu</string>
-    <string name="orb_service_notif_body">Ketuk bola mengambang untuk perintah suara atau hentikan aksi.</string>
+    <string name="orb_service_notif_body">Ketuk visor mini mengambang untuk perintah suara, panduan Live, atau hentikan aksi.</string>
     <string name="live_face_launch_label">Mode Live</string>
     <string name="live_face_launch_desc">Buka tampilan chatbot live layar penuh landscape berlatar hitam</string>
     <string name="live_face_exit_desc">Keluar dari mode layar penuh</string>

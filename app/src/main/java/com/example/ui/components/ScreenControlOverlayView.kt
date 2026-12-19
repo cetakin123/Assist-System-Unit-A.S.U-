@@ -4,9 +4,15 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +71,8 @@ import com.example.core.OrbCharacter
 import com.example.core.OrbMood
 import com.example.core.PostTaskVoicePhase
 import com.example.core.ScreenControlOverlayState
+import com.example.core.ScreenTouchActionType
+import com.example.core.ScreenTouchIndicator
 import com.example.device.BluetoothMicStatus
 
 /**
@@ -133,6 +141,298 @@ class ScreenControlBorderView(context: Context) : View(context) {
     }
 }
 
+/**
+ * Non-touchable full-screen cursor & touch indicator overlay rendered via TYPE_ACCESSIBILITY_OVERLAY
+ * whenever A.S.U performs taps, long presses, swipes, drags, or typing on screen.
+ */
+class ScreenControlCursorOverlayView(context: Context) : View(context) {
+    private var primaryColorInt = android.graphics.Color.CYAN
+    private var activeEvent: ScreenTouchIndicator? = null
+    private var animProgress = 1f
+    private var cursorX = -1f
+    private var cursorY = -1f
+    private var fadeAlpha = 0f
+
+    private var eventAnimator: ValueAnimator? = null
+    private var fadeAnimator: ValueAnimator? = null
+
+    private val density = context.resources.displayMetrics.density
+    private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 12f * density
+        isFakeBoldText = true
+    }
+    private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = android.graphics.Color.argb(232, 9, 15, 30)
+    }
+    private val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.4f * density
+    }
+    private val tempRect = RectF()
+    private val arrowPath = Path()
+
+    fun setAccentColor(color: Color) {
+        primaryColorInt = color.toArgb()
+        invalidate()
+    }
+
+    fun showTouchEvent(event: ScreenTouchIndicator) {
+        if (event.type == ScreenTouchActionType.IDLE) return
+        val prev = activeEvent
+        if (prev != null && prev.id == event.id && prev.timestampMs == event.timestampMs) return
+
+        activeEvent = event
+        fadeAnimator?.cancel()
+        eventAnimator?.cancel()
+        fadeAlpha = 1f
+
+        val totalAnimMs = when (event.type) {
+            ScreenTouchActionType.TAP -> 680L
+            ScreenTouchActionType.LONG_PRESS -> event.durationMs.coerceIn(550L, 1500L) + 320L
+            ScreenTouchActionType.SWIPE -> event.durationMs.coerceIn(280L, 1500L) + 360L
+            ScreenTouchActionType.DRAG -> event.durationMs.coerceIn(450L, 2200L) + 400L
+            ScreenTouchActionType.TYPE -> 900L
+            ScreenTouchActionType.GLOBAL_ACTION -> 720L
+            ScreenTouchActionType.IDLE -> 0L
+        }
+
+        if (cursorX < 0f || cursorY < 0f) {
+            cursorX = event.startX
+            cursorY = event.startY
+        }
+
+        eventAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = totalAnimMs
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { va ->
+                animProgress = va.animatedValue as Float
+                val t = animProgress.coerceIn(0f, 1f)
+                when (event.type) {
+                    ScreenTouchActionType.SWIPE, ScreenTouchActionType.DRAG -> {
+                        val moveT = (t / 0.78f).coerceIn(0f, 1f)
+                        cursorX = event.startX + (event.endX - event.startX) * moveT
+                        cursorY = event.startY + (event.endY - event.startY) * moveT
+                    }
+                    else -> {
+                        cursorX = event.startX
+                        cursorY = event.startY
+                    }
+                }
+                invalidate()
+            }
+            start()
+        }
+
+        // Smooth fade out after gesture settles
+        fadeAnimator = ValueAnimator.ofFloat(1f, 0f).apply {
+            startDelay = totalAnimMs + 750L
+            duration = 650L
+            interpolator = LinearInterpolator()
+            addUpdateListener { va ->
+                fadeAlpha = va.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        eventAnimator?.cancel()
+        fadeAnimator?.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val ev = activeEvent ?: return
+        if (fadeAlpha <= 0.01f) return
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
+
+        val r = (primaryColorInt shr 16) and 0xFF
+        val g = (primaryColorInt shr 8) and 0xFF
+        val b = primaryColorInt and 0xFF
+        val t = animProgress.coerceIn(0f, 1f)
+
+        val alphaScale = fadeAlpha.coerceIn(0f, 1f)
+        val accentArg = { a: Float ->
+            android.graphics.Color.argb((a.coerceIn(0f, 1f) * 255f * alphaScale).toInt(), r, g, b)
+        }
+        val whiteArg = { a: Float ->
+            android.graphics.Color.argb((a.coerceIn(0f, 1f) * 255f * alphaScale).toInt(), 255, 255, 255)
+        }
+
+        when (ev.type) {
+            ScreenTouchActionType.TAP -> {
+                val outerR = (16f + 42f * t) * density
+                val innerR = (10f + 22f * t) * density
+                ripplePaint.strokeWidth = 3.2f * density
+                ripplePaint.color = accentArg((1f - t) * 0.9f)
+                canvas.drawCircle(ev.startX, ev.startY, outerR, ripplePaint)
+
+                ripplePaint.strokeWidth = 2f * density
+                ripplePaint.color = whiteArg((1f - t) * 0.75f)
+                canvas.drawCircle(ev.startX, ev.startY, innerR, ripplePaint)
+
+                fillPaint.color = accentArg((1f - t * 0.7f) * 0.38f)
+                canvas.drawCircle(ev.startX, ev.startY, 16f * density * (1f - t * 0.25f), fillPaint)
+            }
+
+            ScreenTouchActionType.LONG_PRESS -> {
+                val holdT = (t / 0.85f).coerceIn(0f, 1f)
+                val ringR = 30f * density
+                fillPaint.color = accentArg(0.24f + 0.16f * sin(holdT * Math.PI).toFloat())
+                canvas.drawCircle(ev.startX, ev.startY, ringR * (0.85f + 0.2f * holdT), fillPaint)
+
+                ripplePaint.strokeWidth = 4.2f * density
+                ripplePaint.color = accentArg(0.32f)
+                canvas.drawCircle(ev.startX, ev.startY, ringR, ripplePaint)
+
+                ripplePaint.color = accentArg(0.95f)
+                tempRect.set(ev.startX - ringR, ev.startY - ringR, ev.startX + ringR, ev.startY + ringR)
+                canvas.drawArc(tempRect, -90f, 360f * holdT, false, ripplePaint)
+            }
+
+            ScreenTouchActionType.SWIPE, ScreenTouchActionType.DRAG -> {
+                val moveT = (t / 0.78f).coerceIn(0f, 1f)
+                val curX = ev.startX + (ev.endX - ev.startX) * moveT
+                val curY = ev.startY + (ev.endY - ev.startY) * moveT
+                val trailFade = (1f - ((t - 0.78f) / 0.22f).coerceIn(0f, 1f))
+
+                // Soft glowing outer path trail
+                linePaint.strokeWidth = (if (ev.type == ScreenTouchActionType.DRAG) 16f else 12f) * density
+                linePaint.color = accentArg(0.24f * trailFade)
+                canvas.drawLine(ev.startX, ev.startY, curX, curY, linePaint)
+
+                // Crisp core swipe line
+                linePaint.strokeWidth = 3.5f * density
+                linePaint.color = accentArg(0.92f * trailFade)
+                canvas.drawLine(ev.startX, ev.startY, curX, curY, linePaint)
+
+                // Origin anchor dot
+                fillPaint.color = whiteArg(0.65f * trailFade)
+                canvas.drawCircle(ev.startX, ev.startY, 5.5f * density, fillPaint)
+
+                // Directional arrowhead at moving tip
+                val dx = ev.endX - ev.startX
+                val dy = ev.endY - ev.startY
+                if (hypot(dx, dy) > 24f * density) {
+                    val angle = atan2(dy, dx)
+                    val headLen = 13f * density
+                    arrowPath.reset()
+                    arrowPath.moveTo(curX, curY)
+                    arrowPath.lineTo(
+                        curX - headLen * cos(angle - 0.52f).toFloat(),
+                        curY - headLen * sin(angle - 0.52f).toFloat()
+                    )
+                    arrowPath.moveTo(curX, curY)
+                    arrowPath.lineTo(
+                        curX - headLen * cos(angle + 0.52f).toFloat(),
+                        curY - headLen * sin(angle + 0.52f).toFloat()
+                    )
+                    linePaint.strokeWidth = 3f * density
+                    linePaint.color = whiteArg(0.95f * trailFade)
+                    canvas.drawPath(arrowPath, linePaint)
+                }
+            }
+
+            ScreenTouchActionType.TYPE -> {
+                val boxHalf = (22f + 6f * sin(t * Math.PI).toFloat()) * density
+                val corner = 9f * density
+                linePaint.strokeWidth = 2.8f * density
+                linePaint.color = accentArg(0.92f)
+                // Four reticle corners around the active text field
+                val l = ev.startX - boxHalf
+                val ri = ev.startX + boxHalf
+                val tp = ev.startY - boxHalf * 0.72f
+                val bt = ev.startY + boxHalf * 0.72f
+                canvas.drawLine(l, tp, l + corner, tp, linePaint)
+                canvas.drawLine(l, tp, l, tp + corner, linePaint)
+                canvas.drawLine(ri, tp, ri - corner, tp, linePaint)
+                canvas.drawLine(ri, tp, ri, tp + corner, linePaint)
+                canvas.drawLine(l, bt, l + corner, bt, linePaint)
+                canvas.drawLine(l, bt, l, bt - corner, linePaint)
+                canvas.drawLine(ri, bt, ri - corner, bt, linePaint)
+                canvas.drawLine(ri, bt, ri, bt - corner, linePaint)
+            }
+
+            ScreenTouchActionType.GLOBAL_ACTION -> {
+                val outerR = (14f + 34f * t) * density
+                ripplePaint.strokeWidth = 2.5f * density
+                ripplePaint.color = accentArg((1f - t) * 0.85f)
+                canvas.drawCircle(ev.startX, ev.startY, outerR, ripplePaint)
+            }
+
+            ScreenTouchActionType.IDLE -> Unit
+        }
+
+        // Persistent cyber cursor pointer at active target coordinate
+        val cx = cursorX
+        val cy = cursorY
+        val cursorOuter = 13f * density
+        val cursorDot = 5f * density
+        fillPaint.color = accentArg(0.28f)
+        canvas.drawCircle(cx, cy, cursorOuter * 1.45f, fillPaint)
+        ripplePaint.strokeWidth = 2.2f * density
+        ripplePaint.color = accentArg(0.98f)
+        canvas.drawCircle(cx, cy, cursorOuter, ripplePaint)
+        fillPaint.color = whiteArg(1f)
+        canvas.drawCircle(cx, cy, cursorDot, fillPaint)
+
+        // Small crosshair ticks
+        linePaint.strokeWidth = 1.6f * density
+        linePaint.color = accentArg(0.85f)
+        val tickInner = cursorOuter + 2f * density
+        val tickOuter = cursorOuter + 7f * density
+        canvas.drawLine(cx - tickOuter, cy, cx - tickInner, cy, linePaint)
+        canvas.drawLine(cx + tickInner, cy, cx + tickOuter, cy, linePaint)
+        canvas.drawLine(cx, cy - tickOuter, cx, cy - tickInner, linePaint)
+        canvas.drawLine(cx, cy + tickInner, cx, cy + tickOuter, linePaint)
+
+        // Floating compact action label pill clamped safely inside display bounds
+        val label = ev.label
+        if (label.isNotBlank()) {
+            val padH = 10f * density
+            val padV = 5.5f * density
+            val textW = textPaint.measureText(label)
+            val pillW = textW + padH * 2f
+            val pillH = textPaint.textSize + padV * 2f
+            val margin = 12f * density
+            val rawLeft = cx + 18f * density
+            val left = if (rawLeft + pillW + margin > w) {
+                (cx - pillW - 18f * density).coerceAtLeast(margin)
+            } else {
+                rawLeft.coerceAtLeast(margin)
+            }
+            val rawTop = cy - pillH - 18f * density
+            val top = if (rawTop < margin + 32f * density) {
+                (cy + 24f * density).coerceAtMost(h - pillH - margin)
+            } else {
+                rawTop
+            }
+            tempRect.set(left, top, left + pillW, top + pillH)
+            pillBgPaint.alpha = (230 * alphaScale).toInt()
+            pillBorderPaint.color = accentArg(0.85f)
+            textPaint.alpha = (255 * alphaScale).toInt()
+            canvas.drawRoundRect(tempRect, pillH * 0.5f, pillH * 0.5f, pillBgPaint)
+            canvas.drawRoundRect(tempRect, pillH * 0.5f, pillH * 0.5f, pillBorderPaint)
+            val baseline = top + pillH * 0.5f - (textPaint.descent() + textPaint.ascent()) * 0.5f
+            canvas.drawText(label, left + padH, baseline, textPaint)
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ScreenControlOverlayCard(
@@ -173,13 +473,16 @@ fun ScreenControlOverlayCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    AndeeOrbAvatar(
+                    MiniVisorAvatar(
                         character = character,
                         mood = mood,
                         isListening = isListening,
                         isSpeaking = isSpeaking,
                         voiceRms = voiceRms,
-                        size = 44.dp
+                        width = 72.dp,
+                        height = 42.dp,
+                        paletteMode = LiveEyePaletteMode.SIGNATURE_VISOR,
+                        isLiveActive = true
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
@@ -274,13 +577,16 @@ fun ScreenControlOverlayCard(
                             overlayState.postTaskPhase == PostTaskVoicePhase.MIC_WINDOW_EXPIRED -> OrbMood.HAPPY
                             else -> OrbMood.ALERT
                         }
-                        AndeeOrbAvatar(
+                        MiniVisorAvatar(
                             character = character,
                             mood = avatarMood,
                             isListening = avatarMood == OrbMood.LISTENING,
                             isSpeaking = avatarMood == OrbMood.SPEAKING,
                             voiceRms = voiceRms,
-                            size = 46.dp
+                            width = 74.dp,
+                            height = 44.dp,
+                            paletteMode = LiveEyePaletteMode.SIGNATURE_VISOR,
+                            isLiveActive = true
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

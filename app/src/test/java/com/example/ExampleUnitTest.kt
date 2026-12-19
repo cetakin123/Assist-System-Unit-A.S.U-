@@ -1706,6 +1706,90 @@ class ExampleUnitTest {
         assertEquals("shimmer", com.example.core.mapGeminiVoiceToOpenAiVoice("Aoede"))
         assertEquals("echo", com.example.core.mapGeminiVoiceToOpenAiVoice("Puck"))
     }
+
+    @Test
+    fun miniVisor_liveAutoShowAndRectangularBoundsAndTouchIndicatorLabels() {
+        assertTrue(FloatingOrbService.VISOR_BASE_WIDTH_DP > FloatingOrbService.VISOR_BASE_HEIGHT_DP)
+        assertTrue(
+            FloatingOrbService.shouldShowMiniVisorForLiveControl(
+                isLiveActive = true,
+                sleepModeEnabled = false,
+                canDrawOverlays = true,
+                isOrbAlreadyRunning = false,
+                isSensitivePaused = false
+            )
+        )
+        assertFalse(
+            FloatingOrbService.shouldShowMiniVisorForLiveControl(
+                isLiveActive = true,
+                sleepModeEnabled = false,
+                canDrawOverlays = true,
+                isOrbAlreadyRunning = false,
+                isSensitivePaused = true
+            )
+        )
+        assertFalse(
+            FloatingOrbService.shouldShowMiniVisorForLiveControl(
+                isLiveActive = false,
+                sleepModeEnabled = false,
+                canDrawOverlays = true,
+                isOrbAlreadyRunning = false,
+                isSensitivePaused = false
+            )
+        )
+        assertTrue(FloatingOrbService.isLiveStateActive(com.example.core.GeminiLiveConnectionState.LIVE_SPEAKING))
+        assertTrue(FloatingOrbService.isLiveStateActive(com.example.core.GeminiLiveConnectionState.THINKING_TOOL))
+        assertFalse(FloatingOrbService.isLiveStateActive(com.example.core.GeminiLiveConnectionState.DISCONNECTED))
+
+        val placement = FloatingOrbService.computeOrbMenuPlacement(
+            itemCount = 4,
+            layout = FloatingOrbMenuLayout.RADIAL,
+            orbCenterX = 540f,
+            orbCenterY = 900f,
+            screenWidth = 1080,
+            screenHeight = 2400,
+            orbDiameterPx = 300f,
+            itemSizePx = 140f,
+            radialRadiusPx = 280f,
+            verticalGapPx = 12f,
+            edgePaddingPx = 24f
+        )
+        val visorBox = FloatingOrbService.computeOrbWindowBox(
+            orbCenter = androidx.compose.ui.unit.IntOffset(540, 900),
+            expanded = false,
+            layout = FloatingOrbMenuLayout.RADIAL,
+            placement = placement,
+            showStatusPill = false,
+            pillPlacedAbove = false,
+            orbPx = 300,
+            orbHeightPx = 170,
+            radialItemPx = 140,
+            verticalPanelWidthPx = 420,
+            verticalPanelHeightPx = 500,
+            pillWidthPx = 560,
+            pillHeightPx = 240,
+            pillGapPx = 16,
+            glowPadPx = 20,
+            edgePaddingPx = 24,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400
+        )
+        assertEquals(340, visorBox.width)
+        assertEquals(210, visorBox.height)
+
+        assertEquals("Geser bawah", com.example.core.ScreenTouchIndicator.formatDirectionLabel("down"))
+        assertEquals("Geser atas", com.example.core.ScreenTouchIndicator.formatDirectionLabel("up"))
+        assertEquals("Geser kiri", com.example.core.ScreenTouchIndicator.formatDirectionLabel("left"))
+        assertEquals("Geser kanan", com.example.core.ScreenTouchIndicator.formatDirectionLabel("right"))
+        assertEquals(
+            "Geser bawah",
+            com.example.core.ScreenTouchIndicator.inferSwipeLabel(540f, 1600f, 540f, 600f)
+        )
+        assertEquals(
+            "Geser kanan",
+            com.example.core.ScreenTouchIndicator.inferSwipeLabel(900f, 1000f, 200f, 1000f)
+        )
+    }
 }
 
 
