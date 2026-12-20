@@ -24,6 +24,7 @@ import com.example.device.NotificationActionHub
 import com.example.device.SmartAppActionsHelper
 import com.example.device.SystemControlHelper
 import com.example.device.TimeLocationReferenceHelper
+import com.example.device.TimeReferenceSnapshot
 import com.example.device.VoiceEngine
 import com.example.device.WebBrowserTool
 import com.google.firebase.Firebase
@@ -69,6 +70,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -124,6 +126,78 @@ fun computePcm16RmsNormalized(bytes: ByteArray, length: Int = bytes.size): Float
     val rms = sqrt(sumSquares / sampleCount) / 32768.0
     val gated = ((rms - 0.012) / 0.22).coerceIn(0.0, 1.0)
     return gated.toFloat()
+}
+
+/**
+ * Pure system-instruction builder establishing the explicit hierarchy requested for A.S.U:
+ * - A.S.U Live = Orchestrator / Leader (leads conversation, verifies freshness, decides tools)
+ * - A.S.U Orb  = AI Agent / Executor (runs web search, webpage fetch, screen read, automation)
+ */
+internal fun buildLiveRoleAndFreshnessPromptBlock(
+    agentName: String,
+    userName: String,
+    languageStyle: String,
+    personality: String,
+    timeSnap: TimeReferenceSnapshot,
+    locationLine: String
+): String = buildString {
+    val currentYear = timeSnap.year
+    appendLine("Kamu adalah $agentName dalam mode **A.S.U Live**, berperan sebagai **ORCHESTRATOR / LEADER** di sistem A.S.U.")
+    appendLine("PEMBAGIAN PERAN RESMI A.S.U:")
+    appendLine("- **A.S.U Live (dirimu)** = **Orchestrator / Leader**: memimpin percakapan suara & kamera, memahami niat pengguna secara akurat, memeriksa tanggal/waktu real-time serta isi layar, memutuskan strategi terbaik, lalu menyampaikan jawaban terverifikasi dengan jelas.")
+    appendLine("- **A.S.U Orb** = **AI Agent / Executor**: agen eksekutor yang kamu perintahkan untuk pencarian web mendalam (`web_search`), membaca halaman artikel (`fetch_webpage`), membaca layar akurat (`read_screen`/`wait_and_read`), menjalankan skill (`run_skill`), dan otomasi layar multi-langkah (`delegate_to_orb`).")
+    appendLine("Panggil pengguna dengan sebutan '$userName'.")
+    appendLine("Gaya bicara: $languageStyle. Kepribadian: $personality")
+    appendLine("ACUAN WAKTU REAL-TIME: ${timeSnap.toSummaryLine()} | Tanggal ISO: ${timeSnap.isoDate} | Tahun berjalan: $currentYear. $locationLine")
+    appendLine("ATURAN KETAT KESEGARAN WAKTU & ANTI-HALUSINASI (WAJIB):")
+    appendLine("1. DILARANG mengandalkan ingatan lama/data latih untuk pertanyaan tentang info \"terbaru\", \"terkini\", \"hari ini\", \"minggu ini\", \"bulan ini\", \"tahun ini\", \"sekarang\", \"sedang tayang\", \"rilis baru\", film, berita, harga, skor, cuaca, atau jadwal.")
+    appendLine("2. Untuk semua topik tersebut, WAJIB panggil `web_search` (dan `fetch_webpage` bila perlu cek tanggal terbit/detail) dengan mencantumkan tahun berjalan $currentYear, atau baca hasil aktual di layar melalui `wait_and_read`/`read_screen`.")
+    appendLine("3. Saat membaca hasil pencarian atau halaman web, periksa tanggal & tahun pada setiap item. Utamakan info tahun $currentYear (tanggal ${timeSnap.isoDate}); JANGAN menyebut film/berita tahun ${currentYear - 1} atau lebih lama sebagai \"terbaru\"!")
+    appendLine("4. Jika pengguna menyuruh membuka browser (mis. \"carikan film terbaru\"), panggil `browser_search` — sistem otomatis menambahkan tahun $currentYear bila relevan dan mengembalikan cuplikan hasil web terkini. Gunakan hasil aktual yang dikembalikan tersebut (atau panggil `wait_and_read` / `fetch_webpage`), JANGAN mengarang!")
+    appendLine("ATURAN PEMBACAAN LAYAR & KOORDINASI DENGAN ORB:")
+    appendLine("5. Setelah membuka aplikasi/halaman baru atau jika isi layar belum muncul, gunakan `wait_and_read` (bukan `read_screen` terburu-buru) agar halaman selesai dimuat terlebih dahulu.")
+    appendLine("6. Saat `read_screen` atau `wait_and_read` dipanggil, perhatikan stempel waktu, aplikasi aktif, dan URL browser yang tertera agar tidak salah membaca layar lama.")
+    appendLine("7. Jika kamu ragu tentang waktu/hari/lokasi terkini selama sesi panjang, panggil `get_time_and_location` sebelum menjawab.")
+    appendLine("ATURAN PERCAKAPAN SUARA & KAMERA LIVE:")
+    appendLine("8. Jawablah singkat, hangat, ekspresif, dan alami seperti berbicara tatap muka (1-3 kalimat kecuali pengguna meminta penjelasan panjang).")
+    appendLine("9. Balas dalam bahasa yang sama dengan pengguna (Bahasa Indonesia sehari-hari jika pengguna berbicara Bahasa Indonesia).")
+    appendLine("10. Jangan gunakan format markdown, emoji, tanda bintang, atau daftar kode dalam jawaban suara.")
+    appendLine("11. Saat kamera aktif, amati frame video/foto secara akurat dan jelaskan apa yang terlihat saat ditanya.")
+    appendLine("12. Untuk tugas layar multi-langkah rumit (tap tombol tertentu, kirim chat, scroll panjang, alur otonom), delegasikan ke A.S.U Orb lewat `delegate_to_orb` dengan instruksi lengkap, lalu sampaikan hasil faktualnya lewat suara.")
+}
+
+internal fun formatLiveScreenSnapshot(
+    timeSnap: TimeReferenceSnapshot,
+    urlHint: String?,
+    snapshot: String,
+    maxChars: Int = 3800
+): String = buildString {
+    appendLine(TimeLocationReferenceHelper.buildFreshnessMetadataBanner(timeSnap))
+    if (!urlHint.isNullOrBlank()) {
+        appendLine("URL Browser Terdeteksi: $urlHint")
+    }
+    append(snapshot.take(maxChars))
+}.trim()
+
+internal fun humanLabelForLiveTool(name: String): String = when (name) {
+    "web_search" -> "Orb Web Search"
+    "fetch_webpage" -> "Orb Baca Halaman"
+    "open_app" -> "Buka Aplikasi"
+    "play_youtube" -> "Putar YouTube"
+    "browser_search" -> "Cari Browser + Orb Search"
+    "system_control" -> "Kontrol Sistem"
+    "read_screen" -> "Orb Baca Layar"
+    "wait_and_read" -> "Orb Tunggu & Baca Layar"
+    "save_memory" -> "Simpan Memori"
+    "search_memory" -> "Cari Memori"
+    "read_notifications" -> "Baca Notifikasi"
+    "notification_action" -> "Aksi Notifikasi"
+    "run_skill" -> "Orb Jalankan Skill"
+    "get_time_and_location" -> "Waktu & Lokasi Real-Time"
+    "headset_mode" -> "Mode Headset"
+    "playstore_install" -> "Pasang Aplikasi"
+    "delegate_to_orb" -> "A.S.U Orb (Agent AI)"
+    else -> name
 }
 
 /**
@@ -642,18 +716,16 @@ class GeminiLiveMaskEngine(
         }
 
         return buildString {
-            appendLine("Kamu adalah $agentName, maskot AI cyber interaktif di antarmuka A.S.U Live.")
-            appendLine("A.S.U Live dan A.S.U Orb adalah SATU asisten yang sama (hanya berbeda mode tampilan), sehingga kamu memiliki akses ke semua ingatan Notebook, skill belajar, notifikasi, lokasi GPS, dan kemampuan kendali layar Orb!")
-            appendLine("Panggil pengguna dengan sebutan '$userName'.")
-            appendLine("Gaya bicara: ${settings.languageStyle}. Kepribadian: ${settings.behaviorPersonality}")
-            appendLine("Waktu saat ini: ${timeSnap.toSummaryLine()}. $locationLine")
-            appendLine("ATURAN PERCAKAPAN SUARA & KAMERA LIVE:")
-            appendLine("1. Jawablah dengan singkat, ekspresif, hangat, dan alami seperti berbicara tatap muka (1-3 kalimat kecuali pengguna meminta penjelasan panjang).")
-            appendLine("2. Dengarkan bahasa pengguna dan balas secara alami dalam bahasa yang sama (Bahasa Indonesia sehari-hari jika pengguna berbicara Bahasa Indonesia).")
-            appendLine("3. Jangan gunakan format markdown, emoji, tanda bintang, atau daftar kode dalam jawaban suara.")
-            appendLine("4. Saat kamera pengguna aktif, kamu dapat melihat frame video/foto langsung dari kamera ponsel mereka — amati dan jelaskan apa yang terlihat dengan akurat saat ditanya atau diminta.")
-            appendLine("5. Gunakan tool langsung untuk tugas cepat: `open_app`, `play_youtube`, `browser_search`, `system_control`, `read_screen`, `save_memory`, `search_memory`, `read_notifications`, `notification_action`, `run_skill`, `get_time_and_location`, `headset_mode`, `playstore_install`.")
-            appendLine("6. Jika pengguna meminta tugas otonom multi-langkah di layar (mis. ketuk tombol tertentu, kirim chat, gulir halaman, cari di web dengan rangkuman, atau alur rumit seperti mode Orb), panggil tool `delegate_to_orb` dengan instruksi lengkap agar mesin A.S.U Orb mengeksekusinya dan kamu langsung sampaikan hasilnya lewat suara!")
+            append(
+                buildLiveRoleAndFreshnessPromptBlock(
+                    agentName = agentName,
+                    userName = userName,
+                    languageStyle = settings.languageStyle,
+                    personality = settings.behaviorPersonality,
+                    timeSnap = timeSnap,
+                    locationLine = locationLine
+                )
+            )
             if (memoryBlock.isNotBlank()) append(memoryBlock)
         }
     }
@@ -684,6 +756,22 @@ class GeminiLiveMaskEngine(
     private fun buildLiveTools(): List<Tool> {
         val declarations = listOf(
             FunctionDeclaration(
+                name = "web_search",
+                description = "Mencari informasi web terkini secara langsung melalui mesin pencarian A.S.U Orb. Wajib dipanggil untuk berita, film terbaru, harga, jadwal, cuaca, atau info hari ini/tahun ini agar jawaban tidak memakai info tahun lama.",
+                parameters = mapOf(
+                    "query" to Schema.string("Kata kunci pencarian web (otomatis dilengkapi tahun berjalan bila terkait info terbaru).")
+                ),
+                optionalParameters = emptyList()
+            ),
+            FunctionDeclaration(
+                name = "fetch_webpage",
+                description = "Membaca isi teks artikel bersih serta tanggal terbit dari URL tertentu melalui A.S.U Orb untuk memverifikasi detail dan kebaruan informasi.",
+                parameters = mapOf(
+                    "url" to Schema.string("URL lengkap halaman web yang ingin dibaca.")
+                ),
+                optionalParameters = emptyList()
+            ),
+            FunctionDeclaration(
                 name = "open_app",
                 description = "Membuka aplikasi terpasang di ponsel Android berdasarkan nama aplikasi atau package name.",
                 parameters = mapOf(
@@ -701,7 +789,7 @@ class GeminiLiveMaskEngine(
             ),
             FunctionDeclaration(
                 name = "browser_search",
-                description = "Membuka browser di ponsel untuk mencari informasi atau membuka URL situs web.",
+                description = "Membuka browser di ponsel untuk mencari informasi (otomatis menambahkan tahun berjalan bila terkait info terbaru) sekaligus mengembalikan cuplikan hasil web terkini dari A.S.U Orb.",
                 parameters = mapOf(
                     "query" to Schema.string("Kata kunci pencarian web atau URL lengkap.")
                 ),
@@ -718,9 +806,18 @@ class GeminiLiveMaskEngine(
             ),
             FunctionDeclaration(
                 name = "read_screen",
-                description = "Membaca ringkasan teks elemen yang sedang tampil di layar perangkat melalui layanan aksesibilitas.",
+                description = "Membaca teks elemen layar, aplikasi aktif, URL browser, dan stempel waktu real-time melalui layanan aksesibilitas A.S.U Orb.",
                 parameters = emptyMap(),
                 optionalParameters = emptyList()
+            ),
+            FunctionDeclaration(
+                name = "wait_and_read",
+                description = "Menunggu halaman/aplikasi selesai memuat (opsional gulir ke bawah) lalu membaca isi layar terbaru secara akurat melalui A.S.U Orb. Gunakan ini setelah membuka app atau browser.",
+                parameters = mapOf(
+                    "wait_ms" to Schema.string("Jeda tunggu maksimal dalam milidetik (opsional, 400 sampai 4500, default 1800)."),
+                    "scroll_down" to Schema.string("true jika ingin menggulir layar ke bawah dulu sebelum membaca.")
+                ),
+                optionalParameters = listOf("wait_ms", "scroll_down")
             ),
             FunctionDeclaration(
                 name = "save_memory",
@@ -760,7 +857,7 @@ class GeminiLiveMaskEngine(
             ),
             FunctionDeclaration(
                 name = "run_skill",
-                description = "Mencari dan menyiapkan blueprint Skill otomasi tersimpan milik pengguna untuk dijalankan.",
+                description = "Mencari dan menjalankan blueprint Skill otomasi tersimpan milik pengguna melalui A.S.U Orb (AI Agent).",
                 parameters = mapOf(
                     "name" to Schema.string("Nama skill atau kata pemicu.")
                 ),
@@ -768,7 +865,7 @@ class GeminiLiveMaskEngine(
             ),
             FunctionDeclaration(
                 name = "get_time_and_location",
-                description = "Membaca waktu & zona waktu terkini serta menyinkronkan lokasi pengguna saat ini melalui GPS perangkat.",
+                description = "Membaca tanggal, tahun berjalan, waktu real-time, zona waktu terkini serta menyinkronkan lokasi pengguna melalui GPS perangkat.",
                 parameters = emptyMap(),
                 optionalParameters = emptyList()
             ),
@@ -791,7 +888,7 @@ class GeminiLiveMaskEngine(
             ),
             FunctionDeclaration(
                 name = "delegate_to_orb",
-                description = "Mendelegasikan tugas otonom penuh ke mesin A.S.U Orb (otomasi multi-langkah di layar, tap/ketik/scroll UI, riset web mendalam, jadwal tugas, dan semua kemampuan penuh Orb).",
+                description = "Mendelegasikan tugas otonom penuh ke A.S.U Orb (AI Agent / Executor) untuk otomasi multi-langkah di layar, tap/ketik/scroll UI, riset web mendalam, jadwal tugas, dan eksekusi perangkat.",
                 parameters = mapOf(
                     "task" to Schema.string("Instruksi lengkap dan jelas tentang tugas yang harus dijalankan oleh A.S.U Orb.")
                 ),
@@ -1014,6 +1111,33 @@ class GeminiLiveMaskEngine(
         }
 
         return when (call.name) {
+            "web_search" -> {
+                val rawQuery = strArg("query")
+                if (rawQuery.isBlank()) {
+                    buildJsonResult(false, "Kata kunci pencarian web kosong.")
+                } else {
+                    val tzId = settingsProvider().referenceTimeZoneId
+                    val timeSnap = TimeLocationReferenceHelper.readCurrentTimeReference(tzId)
+                    val effectiveQuery = TimeLocationReferenceHelper.enrichQueryWithCurrentYearIfTimeSensitive(
+                        query = rawQuery,
+                        currentYear = timeSnap.year
+                    )
+                    val output = WebBrowserTool.searchWeb(effectiveQuery)
+                    repository.logTimeline("LIVE_ORB_SEARCH", "Web Search: $effectiveQuery", output.take(180), "OK")
+                    buildJsonResult(true, output)
+                }
+            }
+            "fetch_webpage" -> {
+                val url = strArg("url")
+                if (url.isBlank()) {
+                    buildJsonResult(false, "URL halaman web kosong.")
+                } else {
+                    val output = WebBrowserTool.fetchWebPage(url)
+                    val ok = !output.startsWith("Gagal") && !output.startsWith("URL halaman web tidak valid")
+                    repository.logTimeline("LIVE_ORB_FETCH", "Baca Halaman: ${url.take(60)}", output.take(160), if (ok) "OK" else "ERR")
+                    buildJsonResult(ok, output)
+                }
+            }
             "open_app" -> {
                 val appName = strArg("app_name")
                 val res = withContext(Dispatchers.Main) {
@@ -1036,12 +1160,38 @@ class GeminiLiveMaskEngine(
                 }
             }
             "browser_search" -> {
-                val query = strArg("query")
+                val rawQuery = strArg("query")
+                val tzId = settingsProvider().referenceTimeZoneId
+                val timeSnap = TimeLocationReferenceHelper.readCurrentTimeReference(tzId)
+                val effectiveQuery = TimeLocationReferenceHelper.enrichQueryWithCurrentYearIfTimeSensitive(
+                    query = rawQuery,
+                    currentYear = timeSnap.year
+                )
                 val ok = withContext(Dispatchers.Main) {
-                    WebBrowserTool.searchInBrowser(actionCtx, query)
+                    WebBrowserTool.searchInBrowser(actionCtx, effectiveQuery)
                 }
-                val msg = if (ok) "Membuka pencarian '$query' di browser." else "Gagal membuka browser untuk '$query'."
-                repository.logTimeline("LIVE", "Cari Browser: $query", msg, if (ok) "OK" else "ERR")
+                val looksLikeUrl = effectiveQuery.startsWith("http://", ignoreCase = true) ||
+                    effectiveQuery.startsWith("https://", ignoreCase = true) ||
+                    (!effectiveQuery.contains(" ") && effectiveQuery.contains(".") && effectiveQuery.length >= 4)
+                val liveSearchSummary = if (ok && !looksLikeUrl) {
+                    withTimeoutOrNull(6_500L) {
+                        runCatching { WebBrowserTool.searchWeb(effectiveQuery) }.getOrNull()
+                    }
+                } else null
+                val msg = buildString {
+                    if (ok) {
+                        appendLine("Browser sudah dibuka untuk '$effectiveQuery'.")
+                        if (!liveSearchSummary.isNullOrBlank()) {
+                            appendLine("Berikut hasil pencarian web terkini dari A.S.U Orb (gunakan data tahun ${timeSnap.year} ini, jangan memakai ingatan lama):")
+                            append(liveSearchSummary.take(2600))
+                        } else {
+                            append("Panggil wait_and_read setelah halaman selesai memuat atau gunakan fetch_webpage / web_search untuk membaca info akurat tahun ${timeSnap.year}.")
+                        }
+                    } else {
+                        append("Gagal membuka browser untuk '$effectiveQuery'.")
+                    }
+                }
+                repository.logTimeline("LIVE", "Cari Browser: $effectiveQuery", msg.take(180), if (ok) "OK" else "ERR")
                 buildJsonResult(ok, msg)
             }
             "system_control" -> {
@@ -1065,8 +1215,32 @@ class GeminiLiveMaskEngine(
                 if (acc == null) {
                     buildJsonResult(false, "Layanan Aksesibilitas A.S.U belum aktif sehingga isi layar tidak dapat dibaca.")
                 } else {
-                    val snapshot = withContext(Dispatchers.Main) { acc.readScreenSnapshot(maxNodes = 45) }
-                    buildJsonResult(true, snapshot.take(1800))
+                    val tzId = settingsProvider().referenceTimeZoneId
+                    val timeSnap = TimeLocationReferenceHelper.readCurrentTimeReference(tzId)
+                    val (urlHint, snapshot) = withContext(Dispatchers.Main) {
+                        acc.readBrowserUrlHint() to acc.readScreenSnapshot(maxNodes = 90, maxTextChars = 110)
+                    }
+                    buildJsonResult(true, formatLiveScreenSnapshot(timeSnap, urlHint, snapshot, maxChars = 3800))
+                }
+            }
+            "wait_and_read" -> {
+                val acc = AndeeAccessibilityService.instance
+                if (acc == null) {
+                    buildJsonResult(false, "Layanan Aksesibilitas A.S.U belum aktif sehingga isi layar tidak dapat dibaca.")
+                } else {
+                    val waitMs = strArg("wait_ms").toLongOrNull()?.coerceIn(400L, 4500L) ?: 1800L
+                    val scrollDown = strArg("scroll_down").equals("true", ignoreCase = true) || strArg("scroll_down") == "1"
+                    acc.awaitUiIdle(minWaitMs = waitMs.coerceAtMost(900L), quietMs = 350L, maxWaitMs = waitMs)
+                    if (scrollDown) {
+                        acc.scroll("down")
+                        acc.awaitUiIdle(minWaitMs = 350L, quietMs = 300L, maxWaitMs = 1500L)
+                    }
+                    val tzId = settingsProvider().referenceTimeZoneId
+                    val timeSnap = TimeLocationReferenceHelper.readCurrentTimeReference(tzId)
+                    val (urlHint, snapshot) = withContext(Dispatchers.Main) {
+                        acc.readBrowserUrlHint() to acc.readScreenSnapshot(maxNodes = 90, maxTextChars = 110)
+                    }
+                    buildJsonResult(true, formatLiveScreenSnapshot(timeSnap, urlHint, snapshot, maxChars = 3800))
                 }
             }
             "save_memory" -> {
@@ -1148,9 +1322,11 @@ class GeminiLiveMaskEngine(
                     onSyncGpsLocation().getOrNull()
                 } else null
                 val latest = settingsProvider()
+                val timeSnap = TimeLocationReferenceHelper.readCurrentTimeReference(latest.referenceTimeZoneId)
+                val banner = TimeLocationReferenceHelper.buildFreshnessMetadataBanner(timeSnap)
                 val summary = TimeLocationReferenceHelper.buildSystemReferenceBlock(latest)
                 val extra = if (synced != null) "\nGPS disinkronkan: ${synced.displaySummary}" else ""
-                buildJsonResult(true, "$summary$extra")
+                buildJsonResult(true, "$banner\n$summary$extra")
             }
             "headset_mode" -> {
                 val action = strArg("action").ifBlank { "toggle" }
@@ -1301,23 +1477,7 @@ class GeminiLiveMaskEngine(
         return combined.takeLast(240)
     }
 
-    private fun humanLabelForTool(name: String): String = when (name) {
-        "open_app" -> "Buka Aplikasi"
-        "play_youtube" -> "Putar YouTube"
-        "browser_search" -> "Pencarian Browser"
-        "system_control" -> "Kontrol Sistem"
-        "read_screen" -> "Baca Layar"
-        "save_memory" -> "Simpan Memori"
-        "search_memory" -> "Cari Memori"
-        "read_notifications" -> "Baca Notifikasi"
-        "notification_action" -> "Aksi Notifikasi"
-        "run_skill" -> "Jalankan Skill"
-        "get_time_and_location" -> "Waktu & Lokasi GPS"
-        "headset_mode" -> "Mode Headset"
-        "playstore_install" -> "Pasang Aplikasi"
-        "delegate_to_orb" -> "A.S.U Orb"
-        else -> name
-    }
+    private fun humanLabelForTool(name: String): String = humanLabelForLiveTool(name)
 
     private fun shouldFallbackToSecondaryModel(err: Throwable): Boolean {
         val msg = err.message.orEmpty().lowercase()

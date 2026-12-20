@@ -8,11 +8,11 @@
     <string name="nav_memory">Memori &amp; Vault</string>
     <string name="nav_activity">Aktivitas &amp; Otak</string>
     <string name="orb_service_channel_name">A.S.U Floating Companion</string>
-    <string name="orb_service_notif_title">A.S.U siap membantu</string>
-    <string name="orb_service_notif_body">Ketuk visor mini mengambang untuk perintah suara atau hentikan aksi.</string>
+    <string name="orb_service_notif_title">A.S.U Orb • Agent AI</string>
+    <string name="orb_service_notif_body">Ketuk visor mini Orb untuk perintah otonom, riset web, atau hentikan aksi.</string>
     <string name="live_visor_channel_name">A.S.U Live Visor Mini</string>
-    <string name="live_visor_notif_title">A.S.U Live aktif</string>
-    <string name="live_visor_notif_body">Visor mini Live sedang memandu dan berbicara di atas layar.</string>
+    <string name="live_visor_notif_title">A.S.U Live • Leader</string>
+    <string name="live_visor_notif_body">Visor mini Live memimpin percakapan dan memantau aksi A.S.U Orb.</string>
     <string name="live_face_launch_label">Mode Live</string>
     <string name="live_face_launch_desc">Buka tampilan chatbot live layar penuh landscape berlatar hitam</string>
     <string name="live_face_exit_desc">Keluar dari mode layar penuh</string>

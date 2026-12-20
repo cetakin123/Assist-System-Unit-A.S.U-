@@ -1816,6 +1816,91 @@ class ExampleUnitTest {
             com.example.core.ScreenTouchIndicator.inferSwipeLabel(900f, 1000f, 200f, 1000f)
         )
     }
+
+    @Test
+    fun liveLeaderAndOrbAgent_freshnessGroundingAndScreenFormatting() {
+        // 1. Freshness query enrichment appends current year only for time-sensitive non-URL queries without explicit year
+        assertEquals(
+            "film terbaru 2026",
+            TimeLocationReferenceHelper.enrichQueryWithCurrentYearIfTimeSensitive("film terbaru", 2026)
+        )
+        assertEquals(
+            "berita hari ini Indonesia 2026",
+            TimeLocationReferenceHelper.enrichQueryWithCurrentYearIfTimeSensitive("berita hari ini Indonesia", 2026)
+        )
+        assertEquals(
+            "latest sci-fi movies 2026",
+            TimeLocationReferenceHelper.enrichQueryWithCurrentYearIfTimeSensitive("latest sci-fi movies", 2026)
+        )
+        assertEquals(
+            "film terbaik 2024",
+            TimeLocationReferenceHelper.enrichQueryWithCurrentYearIfTimeSensitive("film terbaik 2024", 2026)
+        )
+        assertEquals(
+            "pengertian fotosintesis",
+            TimeLocationReferenceHelper.enrichQueryWithCurrentYearIfTimeSensitive("pengertian fotosintesis", 2026)
+        )
+        assertEquals(
+            "https://example.com/latest",
+            TimeLocationReferenceHelper.enrichQueryWithCurrentYearIfTimeSensitive("https://example.com/latest", 2026)
+        )
+
+        // 2. TimeReferenceSnapshot year and freshness banner
+        val snap = TimeLocationReferenceHelper.readCurrentTimeReference("Asia/Jakarta", nowMillis = 1_797_700_000_000L)
+        val banner = TimeLocationReferenceHelper.buildFreshnessMetadataBanner(snap)
+        assertTrue(banner.contains("ACUAN WAKTU REAL-TIME"))
+        assertTrue(banner.contains(snap.isoDate))
+        assertTrue(banner.contains("Tahun berjalan: ${snap.year}"))
+
+        // 3. Published date extraction from HTML meta/json-ld/time tags
+        val metaHtml = """<html><head><meta property="article:published_time" content="2026-12-18T09:30:00+07:00" /></head><body>Artikel</body></html>"""
+        assertEquals("2026-12-18T09:30:00+07:00", com.example.device.WebBrowserTool.extractPublishedDateFromHtml(metaHtml))
+        val ldHtml = """<html><head><script type="application/ld+json">{"datePublished":"2026-11-22"}</script></head></html>"""
+        assertEquals("2026-11-22", com.example.device.WebBrowserTool.extractPublishedDateFromHtml(ldHtml))
+        val noDateHtml = """<html><body><p>Halaman tanpa tanggal</p></body></html>"""
+        assertNull(com.example.device.WebBrowserTool.extractPublishedDateFromHtml(noDateHtml))
+
+        // 4. Explicit role hierarchy & freshness rules in Live system prompt
+        val prompt = com.example.core.buildLiveRoleAndFreshnessPromptBlock(
+            agentName = "A.S.U",
+            userName = "Bos",
+            languageStyle = "Santai",
+            personality = "Sigap",
+            timeSnap = snap,
+            locationLine = "Lokasi referensi pengguna: Bandung."
+        )
+        assertTrue(prompt.contains("ORCHESTRATOR / LEADER"))
+        assertTrue(prompt.contains("AI Agent / Executor"))
+        assertTrue(prompt.contains("web_search"))
+        assertTrue(prompt.contains("fetch_webpage"))
+        assertTrue(prompt.contains("wait_and_read"))
+        assertTrue(prompt.contains("Tahun berjalan: ${snap.year}"))
+        assertTrue(prompt.contains("tahun ${snap.year - 1}"))
+
+        // 5. Screen snapshot formatting includes real-time banner & URL hint
+        val formattedScreen = com.example.core.formatLiveScreenSnapshot(
+            timeSnap = snap,
+            urlHint = "https://www.google.com/search?q=film+terbaru+${snap.year}",
+            snapshot = "Package aktif: com.android.chrome\n- [1] Film A (${snap.year})"
+        )
+        assertTrue(formattedScreen.contains("ACUAN WAKTU REAL-TIME"))
+        assertTrue(formattedScreen.contains("URL Browser Terdeteksi: https://www.google.com/search?q=film+terbaru+${snap.year}"))
+        assertTrue(formattedScreen.contains("Film A (${snap.year})"))
+
+        // 6. Human labels reflect Orb Agent AI execution tools
+        assertEquals("Orb Web Search", com.example.core.humanLabelForLiveTool("web_search"))
+        assertEquals("Orb Baca Halaman", com.example.core.humanLabelForLiveTool("fetch_webpage"))
+        assertEquals("Orb Tunggu & Baca Layar", com.example.core.humanLabelForLiveTool("wait_and_read"))
+        assertEquals("Orb Baca Layar", com.example.core.humanLabelForLiveTool("read_screen"))
+        assertEquals("A.S.U Orb (Agent AI)", com.example.core.humanLabelForLiveTool("delegate_to_orb"))
+
+        // 7. CustomLiveConnectors tool specs include the new Orb access tools
+        val customToolNames = com.example.core.liveToolSpecsList().map { it.first }
+        assertTrue(customToolNames.contains("web_search"))
+        assertTrue(customToolNames.contains("fetch_webpage"))
+        assertTrue(customToolNames.contains("wait_and_read"))
+        assertTrue(customToolNames.contains("delegate_to_orb"))
+    }
 }
 
 

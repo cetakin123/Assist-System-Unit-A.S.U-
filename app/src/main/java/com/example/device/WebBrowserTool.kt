@@ -128,13 +128,16 @@ object WebBrowserTool {
             return@withContext "Tidak ditemukan hasil web untuk '$cleanQuery'. Pastikan perangkat terhubung ke internet."
         }
 
+        val timeSnap = TimeLocationReferenceHelper.readCurrentTimeReference()
         buildString {
+            appendLine(TimeLocationReferenceHelper.buildFreshnessMetadataBanner(timeSnap))
             appendLine("Hasil pencarian web untuk \"$cleanQuery\":")
-            results.take(5).forEachIndexed { idx, hit ->
+            results.take(6).forEachIndexed { idx, hit ->
                 appendLine("${idx + 1}. ${hit.title}")
                 if (hit.url.isNotBlank()) appendLine("   URL: ${hit.url}")
                 if (hit.snippet.isNotBlank()) appendLine("   Ringkasan: ${hit.snippet}")
             }
+            appendLine("Catatan: Prioritaskan informasi dari tahun ${timeSnap.year} dan periksa tanggal terbit sebelum menjawab.")
         }.trim()
     }
 
@@ -231,6 +234,25 @@ object WebBrowserTool {
         }
     }
 
+    fun extractPublishedDateFromHtml(html: String): String? {
+        val patterns = listOf(
+            Regex("""<meta[^>]*property=["']article:published_time["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]*content=["']([^"']+)["'][^>]*property=["']article:published_time["']""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]*property=["']og:updated_time["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]*name=["'](?:pubdate|publish-date|date|dc\.date\.issued|article\.published)["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex(""""datePublished"\s*:\s*"([^"]+)"""", RegexOption.IGNORE_CASE),
+            Regex(""""dateModified"\s*:\s*"([^"]+)"""", RegexOption.IGNORE_CASE),
+            Regex("""<time[^>]*datetime=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        )
+        for (regex in patterns) {
+            val raw = regex.find(html)?.groupValues?.getOrNull(1)?.trim()
+            if (!raw.isNullOrBlank()) {
+                return raw.take(32)
+            }
+        }
+        return null
+    }
+
     suspend fun fetchWebPage(rawUrl: String): String = withContext(Dispatchers.IO) {
         val normalized = normalizeWebUrl(rawUrl)
         val parsed = normalized.toHttpUrlOrNull()
@@ -240,20 +262,25 @@ object WebBrowserTool {
             val req = Request.Builder()
                 .url(parsed)
                 .header("User-Agent", USER_AGENT)
+                .header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     return@withContext "Gagal membuka halaman (HTTP ${resp.code}): $normalized"
                 }
-                val html = resp.body?.string().orEmpty().take(260_000)
-                val title = Regex("<title[^>]*>([\\s\\S]*?)</title>", RegexOption.IGNORE_CASE)
-                    .find(html)?.groupValues?.getOrNull(1)?.let(::stripHtml).orEmpty()
-                val text = stripHtml(html).take(3500)
+                val html = resp.body?.string().orEmpty().take(320_000)
+                val article = extractArticleFromHtml(normalized, html)
+                val publishedDate = extractPublishedDateFromHtml(html)
+                val text = (if (article.isSuccess) article.bodyText else stripHtml(html)).take(4500)
+                val title = article.title
+                val timeSnap = TimeLocationReferenceHelper.readCurrentTimeReference()
                 if (text.isBlank()) {
                     "Halaman berhasil dimuat ($normalized) tetapi tidak memuat teks yang dapat diekstrak."
                 } else {
                     buildString {
+                        appendLine(TimeLocationReferenceHelper.buildFreshnessMetadataBanner(timeSnap))
                         if (title.isNotBlank()) appendLine("Judul: $title")
+                        if (!publishedDate.isNullOrBlank()) appendLine("Tanggal Terbit/Diperbarui: $publishedDate")
                         appendLine("URL: $normalized")
                         appendLine()
                         append(text)

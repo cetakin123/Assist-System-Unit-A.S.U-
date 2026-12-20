@@ -27,6 +27,10 @@ data class TimeReferenceSnapshot(
     val zoneShortLabel: String,
     val isWeekend: Boolean
 ) {
+    val year: Int
+        get() = isoDate.take(4).toIntOrNull()
+            ?: Calendar.getInstance().get(Calendar.YEAR)
+
     fun toSummaryLine(): String =
         "$formattedDate, pukul $formattedTime $zoneShortLabel ($partOfDay) | Zona: $timeZoneId"
 }
@@ -198,6 +202,41 @@ object TimeLocationReferenceHelper {
         else -> "Hari"
     }
 
+    private val explicitFourDigitYearRegex = Regex("""\b(19|20)\d{2}\b""")
+
+    private val timeSensitiveKeywords = listOf(
+        "terbaru", "terkini", "terupdate", "update terbaru", "sekarang", "saat ini",
+        "hari ini", "minggu ini", "bulan ini", "tahun ini", "baru rilis", "sedang tayang",
+        "jadwal tayang", "box office", "trending", "viral", "berita hari",
+        "latest", "today", "this week", "this month", "this year", "recent", "newest",
+        "upcoming", "now playing", "current", "new release"
+    )
+
+    fun isTimeSensitiveQuery(query: String): Boolean {
+        val lower = query.trim().lowercase(Locale.US)
+        if (lower.isEmpty()) return false
+        return timeSensitiveKeywords.any { lower.contains(it) }
+    }
+
+    /**
+     * Appends the current year to time-sensitive search queries (e.g. "film terbaru" -> "film terbaru 2026")
+     * so browsers and search engines return fresh results instead of stale previous-year pages.
+     * Leaves URLs, explicit-year queries, and timeless queries untouched.
+     */
+    fun enrichQueryWithCurrentYearIfTimeSensitive(query: String, currentYear: Int): String {
+        val clean = query.trim()
+        if (clean.isEmpty()) return clean
+        val looksLikeUrl = clean.startsWith("http://", ignoreCase = true) ||
+            clean.startsWith("https://", ignoreCase = true) ||
+            (!clean.contains(" ") && clean.contains(".") && clean.length >= 4)
+        if (looksLikeUrl) return clean
+        if (explicitFourDigitYearRegex.containsMatchIn(clean)) return clean
+        return if (isTimeSensitiveQuery(clean)) "$clean $currentYear" else clean
+    }
+
+    fun buildFreshnessMetadataBanner(timeSnap: TimeReferenceSnapshot): String =
+        "[ACUAN WAKTU REAL-TIME] ${timeSnap.formattedDate}, pukul ${timeSnap.formattedTime} ${timeSnap.zoneShortLabel} (Tanggal ISO: ${timeSnap.isoDate} | Tahun berjalan: ${timeSnap.year})"
+
     fun buildSystemReferenceBlock(
         settings: AndeeSettings,
         nowMillis: Long = System.currentTimeMillis(),
@@ -209,6 +248,7 @@ object TimeLocationReferenceHelper {
 
         return buildString {
             appendLine("- Waktu Perangkat Saat Ini: ${deviceTime.toSummaryLine()} (${if (deviceTime.isWeekend) "Akhir Pekan" else "Hari Kerja"})")
+            appendLine("- Tanggal ISO & Tahun Berjalan: ${deviceTime.isoDate} (Tahun ${deviceTime.year})")
             if (hasSeparateRefTz) {
                 val refTime = readCurrentTimeReference(refTz, nowMillis)
                 appendLine("- Waktu Wilayah Referensi: ${refTime.toSummaryLine()}")

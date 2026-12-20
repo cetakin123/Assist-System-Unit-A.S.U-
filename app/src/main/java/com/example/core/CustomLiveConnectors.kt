@@ -168,20 +168,23 @@ suspend fun testRealtimeWebSocketHandshake(
 }
 
 internal fun liveToolSpecsList(): List<Triple<String, String, List<Pair<String, String>>>> = listOf(
+    Triple("web_search", "Mencari informasi web terkini melalui mesin pencarian A.S.U Orb (otomatis menambatkan tahun berjalan untuk topik terbaru/hari ini).", listOf("query" to "Kata kunci pencarian web")),
+    Triple("fetch_webpage", "Membaca isi artikel bersih dan tanggal terbit dari URL melalui A.S.U Orb.", listOf("url" to "URL lengkap halaman web")),
     Triple("open_app", "Membuka aplikasi Android terpasang.", listOf("app_name" to "Nama aplikasi, mis. WhatsApp, Chrome")),
     Triple("play_youtube", "Memutar video/musik di YouTube.", listOf("query" to "Judul lagu atau video")),
-    Triple("browser_search", "Membuka browser untuk mencari info atau URL.", listOf("query" to "Kata kunci atau URL")),
+    Triple("browser_search", "Membuka browser dengan query yang otomatis memakai tahun berjalan bila terkait info terbaru, sekaligus mengembalikan cuplikan hasil web terkini.", listOf("query" to "Kata kunci atau URL")),
     Triple("system_control", "Mengubah volume, senter, wifi, bluetooth, display, settings.", listOf("action" to "volume_up|volume_down|volume_set|mute|unmute|flashlight_on|flashlight_off|wifi|bluetooth|display|battery|location|settings", "value" to "Nilai opsional")),
-    Triple("read_screen", "Membaca teks elemen layar lewat Aksesibilitas.", emptyList()),
+    Triple("read_screen", "Membaca teks elemen, URL browser, aplikasi aktif, dan stempel waktu layar melalui A.S.U Orb.", emptyList()),
+    Triple("wait_and_read", "Menunggu halaman/aplikasi selesai memuat lalu membaca layar akurat melalui A.S.U Orb.", listOf("wait_ms" to "Jeda tunggu ms opsional (400-4500)", "scroll_down" to "true/false untuk gulir ke bawah dulu")),
     Triple("save_memory", "Menyimpan catatan ke Notebook A.S.U.", listOf("title" to "Judul", "content" to "Isi", "category" to "Kategori")),
     Triple("search_memory", "Mencari catatan di Notebook A.S.U.", listOf("query" to "Kata kunci")),
     Triple("read_notifications", "Membaca notifikasi terbaru.", listOf("limit" to "Jumlah maks")),
     Triple("notification_action", "Aksi cepat notifikasi (reply/archive/mark_read/dismiss).", listOf("action" to "Aksi", "reply_text" to "Teks balasan", "target" to "Pengirim/app")),
-    Triple("run_skill", "Menjalankan Skill otomasi tersimpan.", listOf("name" to "Nama skill")),
-    Triple("get_time_and_location", "Membaca waktu dan lokasi GPS terkini.", emptyList()),
+    Triple("run_skill", "Menjalankan Skill otomasi tersimpan melalui A.S.U Orb.", listOf("name" to "Nama skill")),
+    Triple("get_time_and_location", "Membaca tanggal, tahun berjalan, waktu real-time, zona waktu, dan lokasi GPS terkini.", emptyList()),
     Triple("headset_mode", "Kontrol Mode Headset Bluetooth.", listOf("action" to "enable|disable|toggle|status", "active_sensing" to "true|false")),
     Triple("playstore_install", "Mencari dan menginstal aplikasi di Play Store.", listOf("app_name" to "Nama aplikasi")),
-    Triple("delegate_to_orb", "Mendelegasikan tugas layar multi-langkah atau riset web ke mesin penuh A.S.U Orb.", listOf("task" to "Instruksi lengkap tugas"))
+    Triple("delegate_to_orb", "Mendelegasikan tugas otonom multi-langkah ke A.S.U Orb (AI Agent / Executor) untuk kontrol UI, riset web mendalam, atau alur rumit.", listOf("task" to "Instruksi lengkap tugas"))
 )
 
 internal class CustomHttpVoiceLiveConnector(
